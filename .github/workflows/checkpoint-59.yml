@@ -1,0 +1,25 @@
+name: Build checkpoint 59 ZIP
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out exact committed source
+        uses: actions/checkout@v4
+      - name: Create checkpoint archive
+        run: git archive --format=zip --prefix=checkpoint-59/ HEAD -o checkpoint-59.zip
+      - name: Upload checkpoint 59
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint-59
+          path: checkpoint-59.zip
+          if-no-files-found: error
+          retention-days: 30
