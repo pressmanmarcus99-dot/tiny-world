@@ -134,6 +134,59 @@ function sceneFor(id:string):FilmScene{
    for(let i=0;i<7;i++){add(a,'cylinder',[-6+i*2,2,1.7],[.32,.32,1.7],0x4e4a66);add(a,'cone',[-6+i*2,2,3.6],[.5,.5,.5],0x68617d);}
    add(a,'sphere',[Math.sin(t*.7)*1.4,0,1.6],[.85,.45,1.1],0x171622);add(a,'sphere',[Math.sin(t*.7)*1.4,0,2.65],[.4,.38,.42],0x26213b);add(a,'sphere',[0,-.2,3.5],[.35,.35,.35],0xd6bb6b);
   }
+  const act=Math.min(3,Math.floor(shot/3));
+  // Distinct set pieces change as the story advances, rather than leaving one static stage behind.
+  if(id==='claws'){
+   if(act===0){add(a,'cylinder',[-6,1,1.4],[.16,.16,1.5],0xe1d4b2);add(a,'cone',[-6,1,3],[.35,.35,.5],0xd6b98b);}
+   if(act===1){add(a,'cylinder',[5,1,1.8],[.35,.35,1.8],0x637b89);add(a,'cone',[5,1,3.7],[.55,.55,.35],0x8ad5e4);}
+   if(act===2){for(let i=0;i<4;i++)add(a,'sphere',[-5+i*3,2,1+Math.sin(t*2+i)*.25],[1.3,.35,.4],0x3d9dbb);}
+   if(act===3){for(let i=0;i<5;i++)add(a,'cone',[-5+i*2,-3,.45],[.35,.35,.9],0x3d9b77);}
+  }else if(id==='crustaceous-park'){
+   if(act===0){add(a,'cube',[0,-3,1.1],[3,.18,1.1],0xb78b4f);add(a,'cube',[0,-3,2.4],[2.8,.16,.2],0x3f7548);}
+   if(act===1){for(let x=-3;x<=3;x+=1.5)add(a,'cylinder',[x,-3,1],[.09,.09,1],0x9b805c);}
+   if(act===2){add(a,'cube',[4,1,1.4],[.15,2,.15],0x795b3a,[0,0,.7]);}
+   if(act===3){for(let x=-6;x<=6;x+=3)add(a,'sphere',[x,3,.8],[1.3,1.3,.8],0x4b9957);}
+  }else if(id==='lord-of-the-things'){
+   if(act===0){add(a,'cube',[0,4,2],[2.2,.12,.8],0x9b744b);}
+   if(act===1){add(a,'cylinder',[0,2,1.6],[1.1,1.1,.12],0x8b62ba);add(a,'sphere',[0,2,1.7],[.8,.8,.8],0xc7a8ee);}
+   if(act===2){for(let i=0;i<8;i++)add(a,'cube',[-5+i*1.4,0,2+Math.sin(t*3+i)*.7],[.3,.3,.3],i%2?0x8b6cbe:0xc18a54,[t+i,0,t*2]);}
+   if(act===3){add(a,'cube',[0,-4,1],[2.2,.2,1.1],0x5b8c65);add(a,'sphere',[0,-4,2.4],[.6,.6,.6],0xd4bb76);}
+  }else if(id==='spaceballs-lost-lunch'){
+   if(act===0){add(a,'sphere',[-5,4,1],[2,2,2],0x5a4e99);}
+   if(act===1){for(let i=0;i<7;i++)add(a,'sphere',[-6+i*2,3+Math.sin(i)*1.5,1],[.3,.3,.3],0x8d91a7);}
+   if(act===2){for(let i=0;i<4;i++)add(a,'cone',[4+i*.8,2+i*.25,1],[.35,.35,.9],0x777d9c,[0,0,t*.2]);}
+   if(act===3){add(a,'cube',[0,3,1],[3,.18,1.2],0x8c7caa);add(a,'sphere',[0,3,2.4],[.4,.4,.4],0xe7d6a2);}
+  }else if(id==='revengers'){
+   if(act===0){add(a,'cube',[0,3,1.7],[1.2,1.2,1.7],0x9d4644);add(a,'sphere',[0,3,3.7],[.45,.45,.45],0xe1b75e);}
+   if(act===1){for(let i=0;i<5;i++)add(a,'cylinder',[-4+i*2,3,1.6],[.08,.08,1.6],0x9b71b5,[0,0,t+i]);}
+   if(act===2){add(a,'sphere',[0,3,2],[1.2,1.2,1.2],0x4f9ac2);}
+   if(act===3){for(let x=-6;x<=6;x+=3)add(a,'cube',[x,4,.7],[1,.3,.7],0x3f7d61);}
+  }else if(id==='christmas-star'){
+   if(act===0){add(a,'cone',[0,4,2],[2.2,2.2,2.5],0x6d7f9a);}
+   if(act===1){for(let i=0;i<24;i++)add(a,'sphere',[-7+(i%8)*2,-2+Math.floor(i/8)*2,2+Math.sin(t*4+i)*.5],[.07,.07,.07],0xd9e7f2);}
+   if(act===2){add(a,'cube',[0,1,1],[3,.15,.2],0x9fb8d1,[0,0,.15]);}
+   if(act===3){add(a,'cylinder',[0,1,1.2],[.65,.65,.18],0xc6a34f);add(a,'cone',[0,1,2],[.5,.5,.65],0xffe08b);}
+  }else if(id==='santas-last-delivery'){
+   if(act===0){add(a,'cube',[0,3,1],[2.4,.4,.3],0x9d3436);add(a,'sphere',[-1,3,1.6],[.4,.4,.4],0x8b6347);}
+   if(act===1){for(let i=0;i<6;i++)add(a,'cube',[-6+i*2,4,1],[.8,.8,1.8],0x293e65);}
+   if(act===2){for(let i=0;i<18;i++)add(a,'sphere',[-7+(i%6)*2,-2+Math.floor(i/6)*2,3+Math.sin(t*3+i)*.3],[.08,.08,.08],0xe1e8f3);}
+   if(act===3){add(a,'cube',[0,-4,1.1],[1.8,.15,1.1],0x7c4b38);add(a,'cube',[0,-4,2.3],[.35,.15,.2],0xd7b36d);}
+  }else if(id==='operation-nightfall'){
+   if(act===0){add(a,'cube',[0,4,2],[1.1,1.1,2.2],0x526987);add(a,'cylinder',[0,4,4.5],[.12,.12,.5],0x9cb9d6);}
+   if(act===1){add(a,'cube',[0,2,.3],[5,.3,.3],0x43546c);for(let x=-4;x<=4;x+=2)add(a,'cylinder',[x,2,.7],[.08,.08,.7],0x6b8199);}
+   if(act===2){add(a,'sphere',[0,3,2],[1.2,1.2,1.2],0x4e9cc4);add(a,'cylinder',[0,3,2],[.18,.18,2],0x9ab9d0,[Math.PI/2,0,0]);}
+   if(act===3){add(a,'cone',[0,3,4],[.25,.25,2],0x69c8ec,[Math.PI/2,0,0]);}
+  }else if(id==='voltage'){
+   if(act===0){add(a,'cube',[0,4,1.5],[2,.8,1.5],0x556b83);add(a,'cylinder',[0,4,3.2],[.12,.12,.3],0xb8d4e7);}
+   if(act===1){for(let i=0;i<8;i++)add(a,'cube',[-7+i*2,4,.6],[.8,.8,.6],0x202a3b);}
+   if(act===2){for(let i=0;i<7;i++)add(a,'cone',[Math.sin(t*4+i)*4,2,1.5+i*.2],[.08,.08,.9],0x76ddff,[0,0,t*3+i]);}
+   if(act===3){for(let i=0;i<8;i++)add(a,'sphere',[-7+i*2,4,2],[.12,.12,.12],0xf4d66f);}
+  }else if(id==='shadowkeeper'){
+   if(act===0){add(a,'cube',[0,4,1.4],[2,.25,1.4],0x625c79);}
+   if(act===1){add(a,'cylinder',[0,3,1.7],[.18,.18,1.6],0xd1b56d);add(a,'sphere',[0,3,2.7],[.35,.35,.35],0xffe5a0);}
+   if(act===2){add(a,'sphere',[0,3,2],[1.5,1.5,1.5],0x161522);add(a,'cone',[0,3,3.6],[.6,.6,.9],0x3a3159);}
+   if(act===3){for(let i=0;i<6;i++)add(a,'sphere',[-6+i*2,4,1],[.35,.35,.35],0x7d78a1);}
+  }
   // Shared cinematic atmosphere: distant floating particles and practical light beacons.
   for(let i=0;i<8;i++)add(a,'sphere',[-6+i*1.7,3+Math.sin(t*.7+i)*.5,4+(i%3)*.45],[.045,.045,.045],0xd9d7c8);
   return a;
