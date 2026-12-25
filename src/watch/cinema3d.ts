@@ -141,7 +141,7 @@ function sceneFor(id:string):FilmScene{
 
 export class Cinema3D {
  private gl:WebGLRenderingContext|null=null; private raf=0; private start=0; private stopped=false; private buffers=new Map<string,WebGLBuffer>(); private program:WebGLProgram|null=null;
- constructor(private canvas:HTMLCanvasElement,private filmId:string,private onTime:(seconds:number)=>void=()=>{},private shotPlan:{eye:V3;target:V3}[]=[]){this.start=performance.now();this.init();}
+ constructor(private canvas:HTMLCanvasElement,private filmId:string,private onTime:(seconds:number)=>void=()=>{},private shotPlan:{eye:V3;target:V3}[]=[],private shotDuration=8){this.start=performance.now();this.init();}
  private shader(type:number,src:string){const gl=this.gl!;const s=gl.createShader(type)!;gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s)||'shader error');return s;}
  private init(){
   const gl=this.canvas.getContext('webgl',{antialias:true,alpha:false,powerPreference:'low-power'});if(!gl)return;this.gl=gl;
@@ -154,8 +154,8 @@ export class Cinema3D {
  private draw=()=>{
   if(this.stopped)return;const gl=this.gl;if(!gl){this.raf=requestAnimationFrame(this.draw);return;}
   const w=Math.max(1,this.canvas.clientWidth),h=Math.max(1,this.canvas.clientHeight),d=Math.min(1.5,window.devicePixelRatio||1);this.canvas.width=Math.round(w*d);this.canvas.height=Math.round(h*d);gl.viewport(0,0,this.canvas.width,this.canvas.height);
-  const elapsed=(performance.now()-this.start)/1000;if(elapsed>=32){this.onTime(32);this.stopped=true;return;}this.onTime(elapsed);
-  const shot=Math.min(3,Math.floor(elapsed/8));
+  const elapsed=(performance.now()-this.start)/1000;const duration=this.shotPlan.length*this.shotDuration;if(duration>0&&elapsed>=duration){this.onTime(duration);this.stopped=true;return;}this.onTime(elapsed);
+  const shot=Math.min(Math.max(0,this.shotPlan.length-1),Math.floor(elapsed/this.shotDuration));
   const palette=this.filmId==='christmas-star'?[.055,.08,.13]:this.filmId==='claws'?[.025,.12,.18]:[.035,.045,.075];
   gl.clearColor(palette[0],palette[1],palette[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const p=this.program!;gl.useProgram(p);
