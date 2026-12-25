@@ -63,15 +63,17 @@ const lookAt=(eye:V3,center:V3)=>{
 };
 const add=(a:Obj[],shape:Obj['shape'],p:V3,s:V3,color:number,r?:V3)=>{a.push({shape,p,s,c:C(color),r});};
 const person=(a:Obj[],x:number,y:number,z:number,shirt:number,pants:number,skin:number,pose=0)=>{
+ const swing=Math.sin(performance.now()/360+pose)*.22;
+ const stride=Math.cos(performance.now()/360+pose)*.07;
  add(a,'cylinder',[x,y,z+1.12],[.27,.22,.43],shirt,[0,0,pose*.08]);
  add(a,'sphere',[x,y,z+1.72],[.23,.23,.25],skin);
  add(a,'sphere',[x,y,z+1.91],[.22,.22,.12],pants);
- add(a,'cylinder',[x-.14,y,z+.48],[.11,.11,.48],pants,[0,0,-.04+pose*.08]);
- add(a,'cylinder',[x+.14,y,z+.48],[.11,.11,.48],pants,[0,0,.04-pose*.08]);
- add(a,'cylinder',[x-.31,y,z+1.12],[.095,.095,.39],shirt,[0,Math.PI/2,-.18+pose*.12]);
- add(a,'cylinder',[x+.31,y,z+1.12],[.095,.095,.39],shirt,[0,Math.PI/2,.18-pose*.12]);
- add(a,'sphere',[x-.48,y,z+1.12],[.105,.105,.11],skin);
- add(a,'sphere',[x+.48,y,z+1.12],[.105,.105,.11],skin);
+ add(a,'cylinder',[x-.14,y,z+.48+stride],[.11,.11,.48],pants,[0,0,-.04+swing]);
+ add(a,'cylinder',[x+.14,y,z+.48-stride],[.11,.11,.48],pants,[0,0,.04-swing]);
+ add(a,'cylinder',[x-.31,y,z+1.12],[.095,.095,.39],shirt,[0,Math.PI/2,-.18+pose*.12+swing]);
+ add(a,'cylinder',[x+.31,y,z+1.12],[.095,.095,.39],shirt,[0,Math.PI/2,.18-pose*.12-swing]);
+ add(a,'sphere',[x-.48,y,z+1.12+swing*.2],[.105,.105,.11],skin);
+ add(a,'sphere',[x+.48,y,z+1.12-swing*.2],[.105,.105,.11],skin);
 };
 
 function sceneFor(id:string):FilmScene{
