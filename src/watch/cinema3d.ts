@@ -225,5 +225,5 @@ export class Cinema3D {
   }
   this.raf=requestAnimationFrame(this.draw);
  };
- stop(){this.stopped=true;cancelAnimationFrame(this.raf);this.gl?.getExtension('WEBGL_lose_context')?.loseContext();}
+ stop(){this.stopped=true;cancelAnimationFrame(this.raf);const gl=this.gl;if(gl){for(const buffer of this.buffers.values())gl.deleteBuffer(buffer);if(this.program)gl.deleteProgram(this.program);}}
 }
