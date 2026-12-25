@@ -225,7 +225,16 @@ export interface Person {
   lk?: string;
   /** The car they are driving, as `model:colour` (absent on foot). */
   cv?: string;
+  /** Their car's id, whether its doors are open (1) and the song playing (1..12). */
+  ci?: string;
+  op?: number;
+  mu?: number;
+  /** Set when they are a passenger: the owner's connection id and the car id. */
+  rd?: number;
+  rc?: string;
 }
+/** A car someone else has parked in town. */
+export interface ParkedCarInfo { i: string; cv: string; x: number; y: number; yaw: number; o: number }
 export interface HomeInfoMsg {
   address: string;
   owner: string;
@@ -533,6 +542,21 @@ export class WorldClient {
       case 'homeInfo':
         this.onHomeInfo(m as unknown as HomeInfoMsg);
         break;
+      case 'parked':
+        if (Array.isArray(m.cars) && m.cars.length) this.parked.set(Number(m.id), m.cars as ParkedCarInfo[]);
+        else this.parked.delete(Number(m.id));
+        break;
+      case 'rideOk':
+        this.riding = { owner: Number(m.owner), car: String(m.car), name: String(m.name ?? '') };
+        this.onRide('');
+        break;
+      case 'rideErr':
+        this.onRide(String(m.error));
+        break;
+      case 'rideEnd':
+        this.riding = null;
+        this.onRide(m.reason === 'gone' ? 'The car you were in has gone.' : '');
+        break;
       case 'visitErr':
         this.onVisitErr(String(m.error));
         break;
@@ -679,6 +703,8 @@ export class WorldClient {
     if (place === this.place) return;
     this.place = place;
     this.crowd = [];
+    this.parked.clear();
+    this.riding = null;
     this.tvShare = { place: '', ch: '', watchers: 0 };
     this.send({ type: 'place', place });
   }
@@ -718,8 +744,23 @@ export class WorldClient {
     this.send({ type: 'arenaCensus' });
   }
 
-  sendPos(p: { x: number; y: number; z: number; yaw: number; pose: string; em?: number; lk?: string; cv?: string }): void {
+  sendPos(p: { x: number; y: number; z: number; yaw: number; pose: string; em?: number; lk?: string; cv?: string; ci?: string; op?: number; mu?: number }): void {
     if (this.place) this.send({ type: 'pos', ...p });
+  }
+  /** Other players' parked cars in the place you are in (owner connection id -> cars). */
+  parked = new Map<number, ParkedCarInfo[]>();
+  /** The car you are riding in (someone else's), if any. */
+  riding: { owner: number; car: string; name: string } | null = null;
+  onRide: (msg: string) => void = () => {};
+  sendCars(cars: ParkedCarInfo[]): void {
+    this.send({ type: 'carsPub', cars });
+  }
+  rideCar(owner: number, car: string): void {
+    this.send({ type: 'ride', owner, car });
+  }
+  rideLeave(): void {
+    this.riding = null;
+    this.send({ type: 'rideLeave' });
   }
   /** Publish all your properties so each gets (and keeps) its own address and can be visited. */
   publishHomes(homes: Array<{ pid: number; residence: boolean; home: unknown; price?: number | null }>): void {

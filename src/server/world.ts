@@ -151,6 +151,15 @@ export class World {
       case 'pos':
         this.social.setPos(id, m);
         break;
+      case 'carsPub':
+        this.social.setCars(id, m.cars);
+        break;
+      case 'ride':
+        this.social.ride(id, m.owner, m.car);
+        break;
+      case 'rideLeave':
+        this.social.rideLeave(id);
+        break;
       case 'signup':
         this.social.signup(id, m.user, m.pass, m.save);
         break;

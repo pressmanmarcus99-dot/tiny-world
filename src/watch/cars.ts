@@ -20,6 +20,8 @@ export interface CarModel {
   blurb: string;
 }
 /** Cars are sold by the dealership, bikes at the cycle shop, boats at the harbour (they live on the water). */
+/** Seats including the driver. */
+export const seatsOf = (m: Pick<CarModel, 'body'> | undefined): number => (!m ? 4 : m.body === 'bike' ? 2 : m.body === 'boat' ? 4 : m.body === 'super' || m.body === 'sports' || m.body === 'coupe' ? 2 : m.body === 'suv' || m.body === 'pickup' ? 5 : 4);
 export const kindOf = (m: Pick<CarModel, 'body'>): 'car' | 'bike' | 'boat' => (m.body === 'bike' ? 'bike' : m.body === 'boat' ? 'boat' : 'car');
 export const CAR_MODELS: ReadonlyArray<CarModel> = [
   { id: 'pip', name: 'Pip Hatchback', body: 'hatch', price: 6800, top: 30, accel: 4.2, tank: 38, burn: 0.065, electric: false, blurb: 'Small, cheap and sips fuel.' },
@@ -67,6 +69,8 @@ export interface Car {
   /** Where it is parked in town (the garage at home when absent). */
   park?: { x: number; y: number; yaw: number };
   /** What the mod shop has done to it. */
+  /** Doors unlocked: other players can climb in and ride along (U toggles). */
+  open?: boolean;
   mods?: import('./mods').Mods;
   /** What you spent on mods (some of it comes back in the value). */
   modSpend?: number;

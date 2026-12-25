@@ -46,13 +46,14 @@ import { lotFits, outYawOf } from './city';
 import { PlaceClient } from './placeMode';
 import { propMesh } from './placeScene';
 import { archIdFor } from './places';
+import { CarRadio, nextSong, songOf } from '../audio/carRadio';
 import { CHARGE_PRICE, FUEL_PRICE, crash, drive as driveCar, modelOf as carModelOf, performance as carPerf, type Car } from './cars';
 import { carMesh } from './carScene';
 import { decodeMods, encodeMods } from './mods';
 import { skyline, route as routeMesh, LOOP as ROUTE_LOOP } from './awayScene';
 import { CITIES, cityOf, HOME_CITY, MODE_INFO } from './geo';
 import { districtOf, styleOf } from './district';
-import { CAR_MODELS, COLORS, newCar, valueOf as carValue } from './cars';
+import { CAR_MODELS, COLORS, newCar, seatsOf, valueOf as carValue } from './cars';
 import { atHome, boarding, noteWorth, evict as evictHome, payRent, rentDue, tickTrip } from './travel';
 import { awayPanel, jobsPanel, transitPanel, travelAction } from './travelPanels';
 import { BLDS, EAT_IN, MENUS, ROAD, buildScape, menuPrice, nearestSpot, scapeMesh, staffAt, walkable, type Scape, type Spot } from './scape';
@@ -156,6 +157,12 @@ export class WatchMode {
   private townReturn = { ...TOWN_SPAWN };
   /** The car you are driving in town (null on foot), the meshes of cars, and the dealership's trade-in switch. */
   private drv: { s: CarState; car: Car; dist: number } | null = null;
+  // shared cars: the radio, what we last published, and the sound near other people's cars
+  private radio = new CarRadio();
+  private song = 0;
+  private pubStr = '';
+  private pubTimer = 0;
+
   private carMeshes = new Map<string, GpuMesh>();
   private motorTrade = false;
   private awayPage: 'hub' | 'travel' = 'hub';
@@ -1339,6 +1346,7 @@ export class WatchMode {
   }
 
   private keydown(e: KeyboardEvent): void {
+    if (this.radio.current) this.radio.unlock(); // a key press lets the browser start (or resume) the radio
     if (!this.active || this.adPlayer.active) return;
     const t = e.target as HTMLElement | null;
     if (t && t.tagName === 'INPUT') return;
@@ -1418,6 +1426,12 @@ export class WatchMode {
         break;
       case 'KeyE':
         this.interact();
+        break;
+      case 'KeyU':
+        if (this.state === 'town' && !e.repeat) this.toggleLock();
+        break;
+      case 'KeyM':
+        if (this.state === 'town' && !e.repeat) this.cycleRadio();
         break;
       case 'KeyG':
         this.toggleWheel();
@@ -1651,6 +1665,7 @@ export class WatchMode {
   /** E in town: go through the door you are standing at. */
   private interactTown(): void {
     if (this.drv) return this.exitCar();
+    if (this.world.riding) return this.leaveRide();
     if (this.collectDelivery()) return;
     const p = this.townPoiNear();
     if (!p) {
@@ -1658,6 +1673,10 @@ export class WatchMode {
       if (gd) return this.toggleGarageDoor(gd);
       const c = this.carWithin(5);
       if (c) this.enterCar(c);
+      else {
+        const o = this.otherCarNear();
+        if (o) this.world.rideCar(o.owner, o.car);
+      }
       return;
     }
     if (p.kind === 'house') {
@@ -2394,6 +2413,8 @@ export class WatchMode {
       return void this.ui.toast('Pull up beside a pier or the promenade to step out.', 2600);
     }
     this.drv = null;
+    this.song = 0;
+    this.pubTimer = 1;
     d.car.park = { x: d.s.x, y: d.s.y, yaw: d.s.yaw };
     // step out on the left of the car
     const lx = d.s.x - Math.sin(d.s.yaw) * 2.2;
@@ -2433,6 +2454,137 @@ export class WatchMode {
     if (d.dist > 200) {
       d.dist = 0;
       this.wallet.save();
+    }
+  }
+  // ------------------------------------------------------------------ shared cars
+  private ridePrompt = '';
+  /** U: unlock or lock the car you are in (or standing next to). Unlocked cars let other players climb in. */
+  private toggleLock(): void {
+    const c = this.drv?.car ?? this.carWithin(5);
+    if (!c) return void this.ui.toast('Get in or stand next to your car to lock or unlock it.', 2200);
+    c.open = !c.open;
+    this.wallet.save();
+    this.pubStr = '';
+    this.ui.toast(c.open ? '🔓 Unlocked: other players can climb in and ride with you. U to lock it.' : '🔒 Locked.', 2600);
+  }
+  /** M: the car radio. Cycles through the in-game songs and off. Passengers and people nearby hear it. */
+  private cycleRadio(): void {
+    if (!this.drv && !this.world.riding) return void this.ui.toast('Get into a car to use the radio.', 2000);
+    if (this.world.riding) return void this.ui.toast("It's the driver's radio.", 1800);
+    this.radio.unlock();
+    this.song = nextSong(this.song);
+    this.ui.toast(this.song ? `📻 ${songOf(this.song)!.name}  (M for the next song)` : '📻 Radio off', 2400);
+  }
+  /** Each frame in town: publish your parked cars when they change, and play the radio that is near you. */
+  private sharedCarsTick(dt: number): void {
+    this.pubTimer += dt;
+    if (this.pubTimer > 0.5) {
+      this.pubTimer = 0;
+      const list = this.wallet.cars
+        .filter((c) => c.park && !c.listing && this.drv?.car !== c)
+        .map((c) => ({ i: c.id, cv: `${c.model}:${c.color}${encodeMods(c.mods) ? ':' + encodeMods(c.mods) : ''}`, x: c.park!.x, y: c.park!.y, yaw: c.park!.yaw, o: c.open ? 1 : 0 }));
+      const str = JSON.stringify(list);
+      if (str !== this.pubStr) {
+        this.pubStr = str;
+        this.world.sendCars(list);
+      }
+    }
+    if (!this.drv && !this.world.riding) this.song = 0;
+    // which song do we hear, and how loud
+    let id = 0;
+    let vol = 0;
+    if (this.drv) {
+      id = this.song;
+      vol = 1;
+    } else if (this.world.riding) {
+      const o = this.world.crowd.find((q) => q.id === this.world.riding!.owner);
+      id = o?.mu ?? 0;
+      vol = 1;
+    } else {
+      for (const q of this.world.crowd) {
+        if (!q.cv || !q.mu) continue;
+        const d = Math.hypot(q.x - this.walker.x, q.y - this.walker.y);
+        if (d < 35 && 1 - d / 35 > vol) {
+          vol = 1 - d / 35;
+          id = q.mu;
+        }
+      }
+      vol *= 0.7;
+    }
+    if (id && !this.radio.current) this.radio.unlock();
+    this.radio.play(id);
+    this.radio.setVolume(vol);
+  }
+  /** Where the car you are riding in is: driven (the owner's position) or parked (their published spot). */
+  private rideSpot(): { x: number; y: number; yaw: number } | null {
+    const rd = this.world.riding;
+    if (!rd) return null;
+    const o = this.world.crowd.find((q) => q.id === rd.owner);
+    if (o?.cv && o.ci === rd.car) return { x: o.x, y: o.y, yaw: o.yaw };
+    const e = this.world.parked.get(rd.owner)?.find((q) => q.i === rd.car);
+    return e ? { x: e.x, y: e.y, yaw: e.yaw } : null;
+  }
+  private rideTick(): void {
+    const rd = this.world.riding;
+    const at = this.rideSpot();
+    if (!rd || !at) {
+      this.rideGrace += 1;
+      if (this.rideGrace > 90) this.leaveRide();
+      return;
+    }
+    this.rideGrace = 0;
+    this.walker.x = at.x;
+    this.walker.y = at.y;
+    this.walker.yaw = at.yaw;
+    this.walker.moving = false;
+    const o = this.world.crowd.find((q) => q.id === rd.owner);
+    const song = o?.mu ? songOf(o.mu)?.name : null;
+    this.ridePrompt = `🚗 Riding in ${rd.name}'s car${song ? `  ·  📻 ${song}` : ''}  ·  E · get out`;
+  }
+  private rideGrace = 0;
+  private leaveRide(): void {
+    const at = this.rideSpot();
+    this.world.rideLeave();
+    if (at) {
+      const lx = at.x - Math.sin(at.yaw) * 2.2;
+      const ly = at.y + Math.cos(at.yaw) * 2.2;
+      const ok = !townBlocked(lx, ly) && !isWater(lx, ly);
+      this.walker.x = ok ? lx : at.x;
+      this.walker.y = ok ? ly : at.y;
+      this.walker.yaw = at.yaw;
+    }
+  }
+  /** Another player's car within reach that you could climb into (or a locked one you are looking at). */
+  private otherCarNear(): { owner: number; car: string; name: string; open: boolean; free: number } | null {
+    let best: { owner: number; car: string; name: string; open: boolean; free: number; d: number } | null = null;
+    const consider = (owner: number, car: string, cv: string, x: number, y: number, open: boolean) => {
+      const d = Math.hypot(x - this.walker.x, y - this.walker.y);
+      if (d > 5 || (best && best.d <= d)) return;
+      const name = this.world.crowd.find((q) => q.id === owner)?.name ?? 'Someone';
+      const seats = seatsOf(carModelOf(cv.split(':')[0]));
+      const taken = this.world.crowd.filter((q) => q.rd === owner && q.rc === car).length;
+      best = { owner, car, name, open: open && seats - 1 - taken > 0, free: seats - 1 - taken, d };
+    };
+    for (const q of this.world.crowd) if (q.cv && q.ci) consider(q.id, q.ci, q.cv, q.x, q.y, q.op === 1);
+    for (const [owner, list] of this.world.parked) for (const e of list) consider(owner, e.i, e.cv, e.x, e.y, e.o === 1);
+    return best;
+  }
+  /** Other people's parked cars, with a lock on the tag. */
+  private drawParkedOthers(tags: Array<{ x: number; y: number; text: string; near: number }>): void {
+    const g = this.game;
+    const r = g.renderer;
+    const cv = r.canvas;
+    for (const [owner, list] of this.world.parked) {
+      const name = this.world.crowd.find((q) => q.id === owner)?.name ?? '';
+      for (const e of list) {
+        const cm = this.otherCarMesh(e.cv);
+        if (!cm) continue;
+        r.draw(cm, mat4Multiply(mat4Translation(e.x, e.y, 0), mat4RotationZ(e.yaw)), { spec: 0.4 });
+        const lv = g.lastView;
+        if (!lv || !cv) continue;
+        const pt = projectPoint(lv.view, lv.proj, [e.x, e.y, 2.0], cv.clientWidth, cv.clientHeight);
+        if (pt && pt.depth < 25) tags.push({ x: pt.x, y: pt.y, text: `${e.o ? '🔓' : '🔒'} ${name ? name + "'s car" : 'car'}`, near: pt.depth });
+      }
     }
   }
   /** The mesh for another player's car from its `model:colour` code. */
@@ -3031,7 +3183,9 @@ export class WatchMode {
       this.syncGarages();
       this.pumpTick(dt);
       if (this.drv) this.driveTick(dt, k, blockedUi);
+      else if (this.world.riding) this.rideTick();
       else this.walker.step(dt, inp, (x, y) => townBlocked(x, y));
+      this.sharedCarsTick(dt);
       const p = this.townPoiNear();
       const q = p?.kind === 'building' ? BUILDINGS.find((b) => b.id === p.id) : null;
       const lotInfo = p?.kind === 'house' ? this.world.lots.find((x) => x.lot === p.lot) : undefined;
@@ -3039,10 +3193,15 @@ export class WatchMode {
       const dd = this.deliveryAtDoor();
       this.prompt = dd ? `E · take your delivery from ${dd.courier}` : p ? (p.kind === 'house' ? (lotMine ? `E · go into your house (${lotInfo?.address})` : `E · visit ${lotInfo?.owner}'s house (${lotInfo?.address})`) : `E · enter ${q?.label ?? p.label}`) : '';
       if (this.drv) this.prompt = this.drvPrompt;
+      else if (this.world.riding) this.prompt = this.ridePrompt;
       else if (!p && !dd && this.garageDoorNear()) this.prompt = this.garageDoorNear()!.p.garageOpen ? 'E · lower the garage door' : 'E · open the garage door';
       else if (!p && !dd) {
         const near = this.carWithin(5);
-        if (near) this.prompt = `E · get in your ${carModelOf(near.model)?.name ?? 'car'}`;
+        if (near) this.prompt = `E · get in your ${carModelOf(near.model)?.name ?? 'car'}  ·  U · ${near.open ? 'lock' : 'unlock'} it`;
+        else {
+          const o = this.otherCarNear();
+          if (o) this.prompt = o.open ? `E · ride in ${o.name}'s car (${o.free} free seat${o.free === 1 ? '' : 's'})` : `🔒 ${o.name}'s car is locked`;
+        }
       }
     } else if (this.state === 'place') {
       this.place.update(dt, inp, blockedUi);
@@ -3069,7 +3228,7 @@ export class WatchMode {
     this.posTimer += dt;
     if (this.posTimer > 0.125 && (this.state === 'live' || this.state === 'home' || this.state === 'town' || this.state === 'place' || this.state === 'away')) {
       this.posTimer = 0;
-      this.world.sendPos({ x: this.walker.x, y: this.walker.y, z: this.state === 'away' ? (this.scape?.floorZ ?? 0) : this.walker.z, yaw: this.walker.yaw, pose: this.state === 'place' ? this.place.netPose : this.state === 'away' ? this.sPose : this.pose, em: this.myEmoteIdx(), ...(this.wallet.data.look ? { lk: encodeLook(this.wallet.look(this.world.you.id)) } : {}), ...(this.drv && this.state === 'town' ? { cv: `${this.drv.car.model}:${this.drv.car.color}${encodeMods(this.drv.car.mods) ? ':' + encodeMods(this.drv.car.mods) : ''}` } : {}) });
+      this.world.sendPos({ x: this.walker.x, y: this.walker.y, z: this.state === 'away' ? (this.scape?.floorZ ?? 0) : this.walker.z, yaw: this.walker.yaw, pose: this.state === 'place' ? this.place.netPose : this.state === 'away' ? this.sPose : this.pose, em: this.myEmoteIdx(), ...(this.wallet.data.look ? { lk: encodeLook(this.wallet.look(this.world.you.id)) } : {}), ...(this.drv && this.state === 'town' ? { cv: `${this.drv.car.model}:${this.drv.car.color}${encodeMods(this.drv.car.mods) ? ':' + encodeMods(this.drv.car.mods) : ''}`, ci: this.drv.car.id, op: this.drv.car.open ? 1 : 0, ...(this.song ? { mu: this.song } : {}) } : {}) });
     }
     if (this.fit && !(this.ui.panelOpen && this.ui.panelKind === 'store')) this.fit = null; // left the store: back to what you own
     ui.setPrompt(blockedUi ? '' : this.prompt);
@@ -3143,12 +3302,12 @@ export class WatchMode {
     const bob = this.walker.moving ? Math.abs(Math.sin(this.walker.stride * 2.4)) * 0.05 : 0;
     // The camera follows behind you but never inside a wall: when something is in the way it swings round to the side or front.
     let swing = 0;
-    const back = this.drv ? 9 : 4.4;
+    const back = this.drv || this.world.riding ? 9 : 4.4;
     for (const a of [0, 0.7, -0.7, 1.4, -1.4, Math.PI]) {
       swing = a;
       if (!townBlocked(x - Math.cos(yaw + a) * back, y - Math.sin(yaw + a) * back, 0.5)) break;
     }
-    const eye: [number, number, number] = [x - Math.cos(yaw + swing) * back, y - Math.sin(yaw + swing) * back, this.drv ? 4.2 : 2.7];
+    const eye: [number, number, number] = [x - Math.cos(yaw + swing) * back, y - Math.sin(yaw + swing) * back, this.drv || this.world.riding ? 4.2 : 2.7];
     const target: [number, number, number] = swing === 0 ? [x + Math.cos(yaw) * 3, y + Math.sin(yaw) * 3, 1.4] : [x, y, 1.3];
     g.beginView(eye, target, 62, 0.2);
     g.drawSky(eye);
@@ -3221,7 +3380,7 @@ export class WatchMode {
       r.draw(cm, mat4Multiply(mat4Translation(at.x, at.y, 0), mat4RotationZ(at.yaw)), { spec: 0.4 });
       if (this.drv?.car !== c) tag(at.x, at.y, 2.0, c.plate, 20);
     }
-    if (this.drv) {
+    if (this.drv || this.world.riding) {
       this.drawCrowd(tags);
       return;
     }
@@ -3353,10 +3512,12 @@ export class WatchMode {
     const g = this.game;
     const r = g.renderer;
     const tags = extra;
+    if (this.state === 'town') this.drawParkedOthers(tags);
     if (this.world.crowdPlace === this.desiredPlace()) {
       const f = this.state === 'live' ? liveFrame(g.track) : null;
       const cv = g.renderer.canvas;
       for (const p of this.world.crowd) {
+        if (p.rd !== undefined) continue; // a passenger is inside somebody's car
         let wx = p.x;
         let wy = p.y;
         let wz = p.z;

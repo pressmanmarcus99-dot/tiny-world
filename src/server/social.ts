@@ -2,6 +2,7 @@ import { decodeLook } from '../watch/wardrobe';
 import { LOT_COUNT, lotFits } from '../watch/city';
 import { BONUS_CHOICES, MAX_FUNDS, OWNER_SHARE, businessPrice, cleanTown, newContract, newTown, towerFloors, workplace, workplaceFor, type TownState } from './town';
 import { replay, jobIds, seedForVariant } from '../jobs/sim';
+import { modelOf, seatsOf } from '../watch/cars';
 import { FURNITURE, ABS_MAX_FLOORS } from '../watch/catalog';
 import { qualError, shiftMultiplier } from '../jobs/schedule';
 import { hourAt } from '../watch/gameClock';
@@ -120,8 +121,14 @@ interface Conn {
   name: string;
   account: Account | null;
   place: string;
-  pos: { x: number; y: number; z: number; yaw: number; pose: string; em: number; lk?: string; cv?: string } | null;
+  pos: { x: number; y: number; z: number; yaw: number; pose: string; em: number; lk?: string; cv?: string; ci?: string; op?: number; mu?: number; rd?: number } | null;
+  /** Cars parked in town, as published by their owner. */
+  cars?: ParkedCar[];
 }
+
+const seatsOfModel = (id: string): number => seatsOf(modelOf(id));
+export interface ParkedCar { i: string; cv: string; x: number; y: number; yaw: number; o: number }
+const CV_RE = /^[a-z]{2,12}:\d{1,9}(:[a-z0-9.]{1,60})?$/;
 
 const STREETS = ['Apex Road', 'Pit Lane', 'Chicane Close', 'Paddock Way', 'Hairpin Court', 'Podium Street', 'Slipstream Avenue', 'Grid Row', 'Kerb Lane', 'Checkered Terrace', 'Marshal Mews', 'Boxbox Boulevard', 'Parc Ferme Place', 'Safety Car Square', 'Turn One Terrace', 'Downforce Drive', 'Overtake Alley', 'Pole Position Park'];
 export const BOT_PHONE = '555-0100';
@@ -353,6 +360,8 @@ export class Social {
 
   // ---------------------------------------------------------------- places and avatars
   private leavePlace(c: Conn): void {
+    if (c.cars?.length) for (const o of this.members(c.place)) if (o.id !== c.id) this.send(o.id, { type: 'parked', id: c.id, cars: [] });
+    this.rides.delete(c.id);
     const t = this.tv.get(c.place);
     if (t?.watchers.delete(c.id)) this.pushTv(c.place);
     c.pos = null;
@@ -369,6 +378,8 @@ export class Social {
     }
     this.leavePlace(c);
     c.place = place;
+    for (const o of this.members(place)) if (o.id !== c.id && o.cars?.length) this.send(id, { type: 'parked', id: o.id, cars: o.cars });
+    this.pushCars(c);
     const t = this.tv.get(place);
     if (t) this.send(id, { type: 'tv', place, ch: t.ch, watchers: t.watchers.size });
   }
@@ -379,7 +390,72 @@ export class Social {
     const n = (k: string) => (typeof m[k] === 'number' && Number.isFinite(m[k] as number) ? Math.round((m[k] as number) * 100) / 100 : null);
     const x = n('x'), y = n('y'), z = n('z'), yaw = n('yaw');
     if (x === null || y === null || z === null || yaw === null || Math.abs(x) > 5000 || Math.abs(y) > 5000) return;
-    c.pos = { x, y, z, yaw, pose: m.pose === 'sit' || m.pose === 'lie' ? m.pose : 'stand', em: typeof m.em === 'number' && m.em >= 0 && m.em <= 20 ? Math.floor(m.em) : 0, ...(decodeLook(m.lk) ? { lk: m.lk as string } : {}), ...(typeof m.cv === 'string' && /^[a-z]{2,12}:\d{1,9}(:[a-z0-9.]{1,60})?$/.test(m.cv) ? { cv: m.cv } : {}) };
+    c.pos = { x, y, z, yaw, pose: m.pose === 'sit' || m.pose === 'lie' ? m.pose : 'stand', em: typeof m.em === 'number' && m.em >= 0 && m.em <= 20 ? Math.floor(m.em) : 0, ...(decodeLook(m.lk) ? { lk: m.lk as string } : {}), ...(typeof m.cv === 'string' && /^[a-z]{2,12}:\d{1,9}(:[a-z0-9.]{1,60})?$/.test(m.cv) ? { cv: m.cv } : {}), ...(typeof m.ci === 'string' && /^[\w-]{1,24}$/.test(m.ci) && typeof m.cv === 'string' ? { ci: m.ci, op: m.op === 1 ? 1 : 0 } : {}), ...(typeof m.mu === 'number' && m.mu >= 1 && m.mu <= 12 ? { mu: Math.floor(m.mu) } : {}) };
+  }
+
+  // ---------------------------------------------------------------- shared cars
+  /** riders: passenger connection id -> the car they sit in. */
+  private rides = new Map<number, { owner: number; car: string; model: string; bad?: number }>();
+  private ridersOf(owner: number, car: string): number {
+    let n = 0;
+    for (const r of this.rides.values()) if (r.owner === owner && r.car === car) n++;
+    return n;
+  }
+
+  /** A player publishes the cars they have parked in town (at most 10). */
+  setCars(id: number, list: unknown): void {
+    const c = this.conns.get(id);
+    if (!c || !Array.isArray(list)) return;
+    const out: ParkedCar[] = [];
+    for (const e of list.slice(0, 10) as Array<Record<string, unknown>>) {
+      const x = Number(e?.x), y = Number(e?.y), yaw = Number(e?.yaw);
+      if (typeof e?.i !== 'string' || !/^[\w-]{1,24}$/.test(e.i) || typeof e.cv !== 'string' || !CV_RE.test(e.cv)) continue;
+      if (![x, y, yaw].every(Number.isFinite) || Math.abs(x) > 5000 || Math.abs(y) > 5000) continue;
+      out.push({ i: e.i, cv: e.cv, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, yaw: Math.round(yaw * 100) / 100, o: e.o === 1 ? 1 : 0 });
+    }
+    c.cars = out;
+    this.pushCars(c);
+  }
+  private pushCars(c: Conn): void {
+    if (!c.place) return;
+    for (const o of this.members(c.place)) if (o.id !== c.id) this.send(o.id, { type: 'parked', id: c.id, cars: c.cars ?? [] });
+  }
+  private carOf(owner: Conn, car: string): { model: string; open: boolean } | null {
+    if (owner.pos?.cv && owner.pos.ci === car) return { model: owner.pos.cv.split(':')[0], open: owner.pos.op === 1 };
+    const e = owner.cars?.find((q) => q.i === car);
+    return e ? { model: e.cv.split(':')[0], open: e.o === 1 } : null;
+  }
+  /** Climb into someone's unlocked car (a free seat is needed). */
+  ride(id: number, ownerId: unknown, car: unknown): void {
+    const c = this.conns.get(id);
+    const o = typeof ownerId === 'number' ? this.conns.get(ownerId) : undefined;
+    const fail = (error: string) => this.send(id, { type: 'rideErr', error });
+    if (!c || !c.place || typeof car !== 'string') return;
+    if (!o || o.id === id || o.place !== c.place) return fail('That car has gone.');
+    const k = this.carOf(o, car);
+    if (!k) return fail('That car has gone.');
+    if (!k.open) return fail(`${o.name}'s car is locked.`);
+    this.rides.delete(id);
+    if (this.ridersOf(o.id, car) + 1 >= seatsOfModel(k.model)) return fail('No free seat.');
+    this.rides.set(id, { owner: o.id, car, model: k.model });
+    this.send(id, { type: 'rideOk', owner: o.id, car, name: o.name });
+  }
+  rideLeave(id: number): void {
+    if (this.rides.delete(id)) this.send(id, { type: 'rideEnd', reason: 'left' });
+  }
+  /** A ride ends when its car is gone for more than a moment (the owner switching between driving and parked passes through a gap). */
+  private rideCheck(dt: number): void {
+    for (const [pid, r] of [...this.rides]) {
+      const p = this.conns.get(pid);
+      const o = this.conns.get(r.owner);
+      if (!p || !o || p.place !== o.place || !this.carOf(o, r.car)) {
+        r.bad = (r.bad ?? 0) + dt;
+        if (!p || !o || p.place !== o.place || r.bad > 2) {
+          this.rides.delete(pid);
+          if (p) this.send(pid, { type: 'rideEnd', reason: 'gone' });
+        }
+      } else r.bad = 0;
+    }
   }
 
   /** Who is in a place (for tests and the directory). */
@@ -395,6 +471,7 @@ export class Social {
       this.save();
     }
     this.chatTick();
+    if (this.rides.size) this.rideCheck(dt);
     if (this.lotsDirty) {
       this.lotsDirty = false;
       for (const c of this.conns.values()) this.sendLots(c.id);
@@ -405,7 +482,7 @@ export class Social {
     for (const c of this.conns.values()) if (c.place && c.pos) (places.get(c.place) ?? places.set(c.place, []).get(c.place)!).push(c);
     for (const [place, list] of places) {
       for (const c of this.members(place)) {
-        const people = list.filter((o) => o.id !== c.id).map((o) => ({ id: o.id, name: o.name, ...o.pos! }));
+        const people = list.filter((o) => o.id !== c.id).map((o) => ({ id: o.id, name: o.name, ...o.pos!, ...(this.rides.has(o.id) ? { rd: this.rides.get(o.id)!.owner, rc: this.rides.get(o.id)!.car } : {}) }));
         this.send(c.id, { type: 'crowd', place, people });
       }
     }

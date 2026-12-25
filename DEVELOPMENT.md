@@ -498,3 +498,11 @@ Honest limits: delivery, transit, and the other driving shifts themselves still 
 - **Prices**: `repriced()` in catalog.ts: price × (price/1200)^0.87 (studio stays 1,200; hilltop mansion ≈ 10,009,300). New types via `grand()`: villa 24M, estate 60M, palace 150M, citadel 400M (plots up to 60 × 48, `MAX_PLOT` 60, `MAX_ROOMS` 40). Existing owners' resale values rise with the new prices (known side effect).
 - **Vehicles part 2**: `mods.ts` (mod shop, 24 paints, wheels, suspension, spoilers, glow, tint, stripes, stages), bikes (`bikes` shop), boats (`harbor.ts`: bay, two piers, 24 slips, boat shop). Tackle shop exists but its panel is a placeholder until fishing.
 - Tests: `scripts/e2e-vehicles.mjs` 15/15.
+
+## v0.39.0 — shared cars and the car radio
+- **Parked cars of others**: each client publishes `carsPub` (its parked, unlisted cars, max 10) when the list changes (checked every 0.5 s in town); the server relays `parked {id, cars}` to the others in the place (and to latecomers). Drawn with a 🔒/🔓 tag. Others' parked cars are not solid (you can walk and drive through them).
+- **U** toggles `Car.open` (saved). Driven cars publish `ci`/`op` in `pos`; the server reads the lock from there.
+- **Riding**: `ride {owner, car}` → `rideOk/rideErr`; seats from `seatsOf(model)` (bike 2, coupe/sports/super 2, hatch/sedan/boat 4, SUV/pickup 5). The rider follows the owner's driven position, or the parked spot; `rideLeave` / E to get out. The server ends a ride when its car has been gone for 2 s (grace covers the switch between driven and parked).
+- **Radio** (`src/audio/carRadio.ts`): 8 original songs synthesised in the browser (drums, bass, pad, seeded melody). M cycles; only the number (`mu`) travels. Riders hear the driver's song; people within 35 m hear it fading with distance.
+- Tests: `tests/sharedcars.test.ts` (7), `scripts/e2e-sharedcars.mjs` (15 checks).
+- Limits: ride only in your own-model seat order (no seat positions shown); passengers are not drawn inside the car; no car-to-car collision.

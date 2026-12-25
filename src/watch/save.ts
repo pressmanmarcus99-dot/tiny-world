@@ -368,6 +368,7 @@ function cleanGarage(raw: unknown): Car[] {
     if (typeof r.from === 'string') car.from = r.from.slice(0, 16);
     const md = cleanMods(r.mods);
     if (md) car.mods = md;
+    if (r.open === true) car.open = true;
     if (Number(r.modSpend) > 0) car.modSpend = Math.min(5e6, Math.floor(Number(r.modSpend)));
     const pk = r.park;
     if (pk && Number.isFinite(pk.x) && Number.isFinite(pk.y) && Number.isFinite(pk.yaw)) car.park = { x: pk.x, y: pk.y, yaw: pk.yaw };
