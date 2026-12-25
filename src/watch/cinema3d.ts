@@ -135,7 +135,7 @@ export class Cinema3D {
   if(this.stopped)return;const gl=this.gl;if(!gl){this.raf=requestAnimationFrame(this.draw);return;}
   const w=Math.max(1,this.canvas.clientWidth),h=Math.max(1,this.canvas.clientHeight),d=Math.min(1.5,window.devicePixelRatio||1);this.canvas.width=Math.round(w*d);this.canvas.height=Math.round(h*d);gl.viewport(0,0,this.canvas.width,this.canvas.height);
   const elapsed=(performance.now()-this.start)/1000;this.onTime(elapsed);
-  const shot=Math.floor(elapsed/12)%4,local=elapsed%12;
+  const shot=Math.floor(elapsed/12)%4;
   const palette=this.filmId==='christmas-star'?[.055,.08,.13]:this.filmId==='claws'?[.025,.12,.18]:[.035,.045,.075];
   gl.clearColor(palette[0],palette[1],palette[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const p=this.program!;gl.useProgram(p);

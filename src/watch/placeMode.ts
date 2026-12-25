@@ -1756,8 +1756,6 @@ export class PlaceClient {
     this.ctx.setTags(tags);
   }
 
-
-  private closeCinema():void{if(!this.cinemaOverlay)return;window.speechSynthesis?.cancel();this.cinemaOverlay.remove();this.cinemaOverlay=null;}
   private cinema3d:Cinema3D|null=null;
   private openCinema():void{
     this.closeCinema();
