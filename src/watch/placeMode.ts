@@ -16,6 +16,7 @@ import { blocks, buildLayout, roomBlocked, type Layout, type Pt, type Seat, type
 import { buildRoom, propMesh, trayMesh } from './placeScene';
 import { clockText, dayAt, hourAt } from './gameClock';
 import { kindOf } from './bag';
+import { CINEMA_FILMS } from './cinema';
 import type { Building } from './city';
 import type { WorldClient } from '../net/worldClient';
 
@@ -143,6 +144,7 @@ export class PlaceClient {
   private nextGuestId = 1;
   private tableState: Array<'free' | 'guests' | 'dirty' | 'yours'> = [];
   private filmT = 0;
+  private cinemaOverlay: HTMLElement | null = null;
 
   constructor(private readonly ctx: PlaceCtx) {
     const s = document.createElement('style');
@@ -176,6 +178,7 @@ export class PlaceClient {
     this.ctx.net.onDine = (ev) => this.onDine(ev);
     this.svc = null;
     this.wash = null;
+    this.closeCinema();
     this.me = { mode: 'walk' };
     this.eatLeft = 0;
     this.nextOrder = 1;
@@ -198,6 +201,7 @@ export class PlaceClient {
 
   leave(): void {
     this.active = false;
+    this.closeCinema();
     this.share = null;
     this.ctx.net.onDine = () => {};
     this.ctx.hud.classList.add('hidden');
@@ -1557,8 +1561,7 @@ export class PlaceClient {
         this.ctx.toast('The machine is running. Sit at the folding table or wander, then come back.', 3500);
         return;
       case 'film':
-        this.sitAt({ x: spot.x, y: spot.y, yaw: spot.yaw }, 'film');
-        this.filmT = 0;
+        this.openCinema();
         break;
       case 'read':
         this.sitAt({ x: spot.x, y: spot.y, yaw: spot.yaw }, 'read');
@@ -1580,7 +1583,7 @@ export class PlaceClient {
     if (!s || s.stage !== 'doing') return;
     s.left -= dt;
     if (this.me.mode === 'sit' && this.me.kind === 'film') this.filmT += dt;
-    if (s.left <= 0 && !(s.offer.act?.kind === 'hair' || s.offer.act?.kind === 'hairColor')) this.finishService();
+    if (s.left <= 0 && s.offer.act?.kind !== 'film' && !(s.offer.act?.kind === 'hair' || s.offer.act?.kind === 'hairColor')) this.finishService();
   }
 
   private finishService(): void {
@@ -1750,6 +1753,18 @@ export class PlaceClient {
       tag(pk.x, pk.y, 1.9, '▼ collect here');
     }
     this.ctx.setTags(tags);
+  }
+
+
+  private closeCinema():void{if(!this.cinemaOverlay)return;window.speechSynthesis?.cancel();this.cinemaOverlay.remove();this.cinemaOverlay=null;}
+  private openCinema():void{
+    this.closeCinema();
+    const overlay=document.createElement('section');overlay.className='lsc-cinema';overlay.setAttribute('role','dialog');overlay.setAttribute('aria-label','Grand Cinema film catalogue');
+    const style=document.createElement('style');style.textContent=`.lsc-cinema{position:fixed;inset:0;z-index:9999;background:radial-gradient(ellipse at 50% 0%,#3a244b,#100d19 65%);color:#fff;overflow:auto;padding:clamp(16px,4vw,42px);font:500 14px/1.5 system-ui,sans-serif;pointer-events:auto}.lsc-cinema *{box-sizing:border-box}.lsc-cinema .head{max-width:1100px;margin:0 auto 22px;display:flex;align-items:center;justify-content:space-between;gap:12px}.lsc-cinema h1{font-size:clamp(26px,4vw,42px);letter-spacing:.09em;margin:0}.lsc-cinema .sub{color:#c9bbd8}.lsc-cinema button{border:1px solid #ffffff35;border-radius:9px;background:#ffffff12;color:#fff;padding:10px 14px;font-weight:700;cursor:pointer}.lsc-cinema button:hover{background:#ffffff25}.lsc-cinema .grid{max-width:1100px;margin:auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}.lsc-cinema .film{min-height:220px;border:1px solid #ffffff28;border-radius:15px;padding:18px;background:linear-gradient(145deg,var(--accent),#14111d 72%);display:flex;flex-direction:column;gap:9px;box-shadow:0 12px 35px #0005}.lsc-cinema .film h2{font-size:20px;line-height:1.1;margin:0;letter-spacing:.04em}.lsc-cinema .genre{font-size:11px;text-transform:uppercase;letter-spacing:.13em;color:#fffbd0}.lsc-cinema .tag{font-weight:800}.lsc-cinema .syn{color:#eee;flex:1}.lsc-cinema .trailer{max-width:760px;margin:24px auto 0;padding:24px;border:1px solid #ffffff35;border-radius:16px;background:#080710ef;display:none;text-align:center}.lsc-cinema .trailer.on{display:block}.lsc-cinema .eyebrow{color:#d9bd78;text-transform:uppercase;letter-spacing:.18em;font-size:11px}.lsc-cinema .trailer h2{font-size:clamp(24px,5vw,44px);margin:10px 0}.lsc-cinema .line{font-size:clamp(17px,2.5vw,24px);min-height:76px;display:grid;place-items:center}.lsc-cinema .foot{max-width:1100px;margin:20px auto;color:#bdb2c8;font-size:12px}@media(max-width:520px){.lsc-cinema .head{align-items:flex-start;flex-direction:column}}`;overlay.append(style);
+    const header=document.createElement('div');header.className='head';const brand=document.createElement('div');brand.innerHTML='<h1>GRAND CINEMA</h1><p class="sub">Ten original Livescape productions · Choose a title for its narrated teaser</p>';const close=document.createElement('button');close.textContent='Close cinema ✕';close.addEventListener('click',()=>{this.closeCinema();this.finishService();});header.append(brand,close);overlay.append(header);
+    const grid=document.createElement('div');grid.className='grid';const trailer=document.createElement('div');trailer.className='trailer';trailer.setAttribute('aria-live','polite');const stop=document.createElement('button');stop.textContent='Stop teaser';stop.addEventListener('click',()=>{window.speechSynthesis?.cancel();trailer.classList.remove('on');});
+    for(const film of CINEMA_FILMS){const card=document.createElement('article');card.className='film';card.style.setProperty('--accent',film.accent);const genre=document.createElement('div');genre.className='genre';genre.textContent=film.genre;const title=document.createElement('h2');title.textContent=film.title;const tag=document.createElement('div');tag.className='tag';tag.textContent=film.tagline;const syn=document.createElement('div');syn.className='syn';syn.textContent=film.synopsis;const play=document.createElement('button');play.textContent='▶ Play narrated teaser';play.addEventListener('click',()=>{window.speechSynthesis?.cancel();trailer.classList.add('on');trailer.replaceChildren();const eyebrow=document.createElement('div');eyebrow.className='eyebrow';eyebrow.textContent='LIVESCAPE PICTURES PRESENTS';const h=document.createElement('h2');h.textContent=film.title;const line=document.createElement('div');line.className='line';trailer.append(eyebrow,h,line,stop);let i=0;const next=()=>{if(i>=film.narrator.length)return;line.textContent=film.narrator[i];const utterance=new SpeechSynthesisUtterance(film.narrator[i]);utterance.rate=.92;utterance.pitch=.88;utterance.onend=()=>{i++;window.setTimeout(next,650);};utterance.onerror=()=>{i++;window.setTimeout(next,650);};if(window.speechSynthesis)window.speechSynthesis.speak(utterance);else{i++;window.setTimeout(next,2500);}};next();trailer.scrollIntoView({behavior:'smooth',block:'center'});});card.append(genre,title,tag,syn,play);grid.append(card);}
+    overlay.append(grid,trailer);const foot=document.createElement('div');foot.className='foot';foot.textContent='These are in-game film catalogue entries and narrated teaser presentations. The finished animated feature videos are still in production; no title is represented as a completed feature film.';overlay.append(foot);this.ctx.hud.append(overlay);this.cinemaOverlay=overlay;
   }
 
   private drawFilm(r: Game['renderer'], g: Game): void {
