@@ -41,7 +41,6 @@ const tubeData=(cone:boolean):number[]=>{
  }return out;
 };
 const mul=(a:number[],b:number[]):number[]=>{const o=new Array(16).fill(0);for(let c=0;c<4;c++)for(let r=0;r<4;r++)for(let k=0;k<4;k++)o[c*4+r]+=a[k*4+r]*b[c*4+k];return o;};
-const ident=()=>[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1];
 const model=(p:V3,s:V3,r:V3=[0,0,0])=>{
  const [x,y,z]=r,[sx,sy,sz]=s;const cx=Math.cos(x),xx=Math.sin(x),cy=Math.cos(y),xy=Math.sin(y),cz=Math.cos(z),xz=Math.sin(z);
  const T=[1,0,0,0,0,1,0,0,0,0,1,0,p[0],p[1],p[2],1];
