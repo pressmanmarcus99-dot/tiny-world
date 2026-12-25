@@ -120,7 +120,7 @@ function sceneFor(id:string):FilmScene{
 
 export class Cinema3D {
  private gl:WebGLRenderingContext|null=null; private raf=0; private start=0; private stopped=false; private buffers=new Map<string,WebGLBuffer>(); private program:WebGLProgram|null=null;
- constructor(private canvas:HTMLCanvasElement,private filmId:string,private onTime:(seconds:number)=>void=()=>{}){this.start=performance.now();this.init();}
+ constructor(private canvas:HTMLCanvasElement,private filmId:string,private onTime:(seconds:number)=>void=()=>{},private shotPlan:{eye:V3;target:V3}[]=[]){this.start=performance.now();this.init();}
  private shader(type:number,src:string){const gl=this.gl!;const s=gl.createShader(type)!;gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(s)||'shader error');return s;}
  private init(){
   const gl=this.canvas.getContext('webgl',{antialias:true,alpha:false,powerPreference:'low-power'});if(!gl)return;this.gl=gl;
@@ -133,13 +133,15 @@ export class Cinema3D {
  private draw=()=>{
   if(this.stopped)return;const gl=this.gl;if(!gl){this.raf=requestAnimationFrame(this.draw);return;}
   const w=Math.max(1,this.canvas.clientWidth),h=Math.max(1,this.canvas.clientHeight),d=Math.min(1.5,window.devicePixelRatio||1);this.canvas.width=Math.round(w*d);this.canvas.height=Math.round(h*d);gl.viewport(0,0,this.canvas.width,this.canvas.height);
-  const elapsed=(performance.now()-this.start)/1000;this.onTime(elapsed);
-  const shot=Math.floor(elapsed/12)%4;
+  const elapsed=(performance.now()-this.start)/1000;if(elapsed>=32){this.onTime(32);this.stopped=true;return;}this.onTime(elapsed);
+  const shot=Math.min(3,Math.floor(elapsed/8));
   const palette=this.filmId==='christmas-star'?[.055,.08,.13]:this.filmId==='claws'?[.025,.12,.18]:[.035,.045,.075];
   gl.clearColor(palette[0],palette[1],palette[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const p=this.program!;gl.useProgram(p);
-  const eye:[number,number,number]=[Math.sin(elapsed*.12)*.75,-11+Math.sin(shot*.7)*.35,5.2+Math.sin(elapsed*.17)*.25];
-  const vp=mul(perspective(0.82,this.canvas.width/this.canvas.height,.1,100),lookAt(eye,[0,0,1.1]));
+  const planned=this.shotPlan[shot];
+  const eye:[number,number,number]=planned?.eye??[Math.sin(elapsed*.12)*.75,-11+Math.sin(shot*.7)*.35,5.2+Math.sin(elapsed*.17)*.25];
+  const target:[number,number,number]=planned?.target??[0,0,1.1];
+  const vp=mul(perspective(0.78,this.canvas.width/this.canvas.height,.1,100),lookAt(eye,target));
   const scene=sceneFor(this.filmId);const objs=scene.objects(elapsed,shot);
   const pos=gl.getAttribLocation(p,'aPosition'),normal=gl.getAttribLocation(p,'aNormal'),mvpLoc=gl.getUniformLocation(p,'uMvp'),modelLoc=gl.getUniformLocation(p,'uModel'),colorLoc=gl.getUniformLocation(p,'uColor');
   for(const o of objs){const b=this.buffers.get(o.shape);if(!b)continue;gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.enableVertexAttribArray(pos);gl.enableVertexAttribArray(normal);gl.vertexAttribPointer(pos,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(normal,3,gl.FLOAT,false,24,12);
