@@ -506,3 +506,13 @@ Honest limits: delivery, transit, and the other driving shifts themselves still 
 - **Radio** (`src/audio/carRadio.ts`): 8 original songs synthesised in the browser (drums, bass, pad, seeded melody). M cycles; only the number (`mu`) travels. Riders hear the driver's song; people within 35 m hear it fading with distance.
 - Tests: `tests/sharedcars.test.ts` (7), `scripts/e2e-sharedcars.mjs` (15 checks).
 - Limits: ride only in your own-model seat order (no seat positions shown); passengers are not drawn inside the car; no car-to-car collision.
+
+## v0.40.0 — eating out together
+- Booking a table for 2+ opens an **invite panel** (friends list, or a phone number typed in); invitations are texted (`dineInvite`) and stored on the reservation (`Reservation.invited`, saved).
+- When the host checks in and gets the table, the client sends `dineOpen {table, invited, seats}`; invited guests in that restaurant get `dineAvail` and a **Join X's table** button on the host panel. `dineJoin` assigns them a seat (from the last seat down); the host NPC leads them to the same table index (layouts are deterministic per restaurant).
+- Everyone orders for themselves through the usual waiter flow (own course timing). At the bill: the host picks how to pay (`dineMode`: host pays all / split equally (rounded up to the cent) / each pays own). Each member reports their total (`dineBill`); once all have, the server sends `dineDue {amount}`; anyone can "pay my own part now" (`alone`). Tip is on your share. If the host walks out, the rest pay their own.
+- Server state is in `Social.dining` (no persistence). Tests: `tests/dining.test.ts` (6), `scripts/e2e-dining.mjs` (13 checks, split mode). Host-pays and own modes are covered in the unit tests only.
+- Limits: only reservations can invite (walk-ins cannot); guests' food is not shown on the shared table for others; max 3 guests; a guest who never asks for the bill can hold the others until they press "pay my own part".
+
+## v0.40.1 — friends' food on the shared table
+- Each diner sends `dineFood` (the dishes in front of them) whenever it changes; the server relays it to the others at the table (`dineFood {id, dishes}`), cleared when they leave. `PlaceClient.friendFood` draws each friend's dishes in front of where they sit. Tests: dining unit (7), e2e-dining (15).

@@ -542,6 +542,30 @@ export class WorldClient {
       case 'homeInfo':
         this.onHomeInfo(m as unknown as HomeInfoMsg);
         break;
+      case 'dineAvail':
+        this.dineTables = (m.tables as WorldClient['dineTables']) ?? [];
+        this.onDine({ kind: 'avail' });
+        break;
+      case 'dineJoined':
+        this.onDine({ kind: 'joined', host: Number(m.host), name: String(m.name ?? ''), table: Number(m.table), seat: Number(m.seat) });
+        break;
+      case 'dineMembers':
+        this.dine = { host: Number(m.host), mode: m.mode as 'host' | 'split' | 'own', members: (m.members as NonNullable<WorldClient['dine']>['members']) ?? [] };
+        this.onDine({ kind: 'members' });
+        break;
+      case 'dineDue':
+        this.dine = null;
+        this.onDine({ kind: 'due', amount: Number(m.amount), sum: Number(m.sum), mode: String(m.mode) });
+        break;
+      case 'dineFood':
+        this.onDine({ kind: 'food', id: Number(m.id), dishes: m.dishes });
+        break;
+      case 'dineErr':
+        this.onDine({ kind: 'err', error: String(m.error) });
+        break;
+      case 'dineInvited':
+        this.onDine({ kind: 'invited', sent: Number(m.sent) });
+        break;
       case 'parked':
         if (Array.isArray(m.cars) && m.cars.length) this.parked.set(Number(m.id), m.cars as ParkedCarInfo[]);
         else this.parked.delete(Number(m.id));
@@ -617,6 +641,7 @@ export class WorldClient {
         this.onCareer();
         break;
       case 'privacy':
+        this.friends = ((m as { friends?: WorldClient['friends'] }).friends ?? []);
         this.onPrivacy(m as never);
         break;
       case 'privacyErr':
@@ -705,6 +730,8 @@ export class WorldClient {
     this.crowd = [];
     this.parked.clear();
     this.riding = null;
+    this.dineTables = [];
+    this.dine = null;
     this.tvShare = { place: '', ch: '', watchers: 0 };
     this.send({ type: 'place', place });
   }
@@ -747,6 +774,20 @@ export class WorldClient {
   sendPos(p: { x: number; y: number; z: number; yaw: number; pose: string; em?: number; lk?: string; cv?: string; ci?: string; op?: number; mu?: number }): void {
     if (this.place) this.send({ type: 'pos', ...p });
   }
+  // ---- shared restaurant tables
+  /** Open tables you are invited to in this place. */
+  dineTables: Array<{ host: number; name: string; table: number }> = [];
+  /** The table you sit at with friends (set by the server). */
+  dine: { host: number; mode: 'host' | 'split' | 'own'; members: Array<{ id: number; name: string; seat: number; total: number | null }> } | null = null;
+  onDine: (ev: { kind: 'avail' | 'joined' | 'members' | 'due' | 'err' | 'invited' | 'food'; [k: string]: unknown }) => void = () => {};
+  friends: Array<{ phone: string; name: string }> = [];
+  dineInvite(phones: string[], label: string, when: string): void { this.send({ type: 'dineInvite', phones, label, when }); }
+  dineOpen(table: number, invited: string[], seats: number): void { this.send({ type: 'dineOpen', table, invited, seats }); }
+  dineJoin(host: number): void { this.send({ type: 'dineJoin', host }); }
+  dineMode(mode: string): void { this.send({ type: 'dineMode', mode }); }
+  dineBill(total: number, alone = false): void { this.send({ type: 'dineBill', total, alone }); }
+  dineFood(dishes: Array<{ p: string; c: number }>): void { this.send({ type: 'dineFood', dishes }); }
+  dineLeave(): void { this.dine = null; this.send({ type: 'dineLeave' }); }
   /** Other players' parked cars in the place you are in (owner connection id -> cars). */
   parked = new Map<number, ParkedCarInfo[]>();
   /** The car you are riding in (someone else's), if any. */

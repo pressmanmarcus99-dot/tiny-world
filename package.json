@@ -1,6 +1,6 @@
 {
   "name": "f1-racing-game",
-  "version": "0.39.0",
+  "version": "0.40.1",
   "private": true,
   "type": "module",
   "description": "3D racing game with REALISTIC and CRAZY modes (Milestone 1 prototype)",
@@ -39,6 +39,7 @@
     "e2e:garage": "node scripts/e2e-garage.mjs",
     "e2e:vehicles": "node scripts/e2e-vehicles.mjs",
     "e2e:sharedcars": "node scripts/e2e-sharedcars.mjs",
+    "e2e:dining": "node scripts/e2e-dining.mjs",
     "e2e:console": "node scripts/e2e-console.mjs",
     "e2e:floors": "node scripts/e2e-floors.mjs",
     "e2e:presence": "node scripts/e2e-presence.mjs",

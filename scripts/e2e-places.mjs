@@ -118,6 +118,8 @@ const slot = await W(() => { const b = [...document.querySelectorAll('#w-panel b
 ok(!!slot, 'time slots listed: ' + slot);
 await W(() => { const b = [...document.querySelectorAll('#w-panel button')].find((x) => /^\d/.test(x.textContent)); b.click(); });
 await sleep(200);
+ok((await state()).panel === 'pl:invite', 'a table for 2 offers to invite friends');
+await panel('pl:invite', 'invdone'); await sleep(200);
 ok((await W(() => window.__f1.watch.wallet.data.reservations.length)) === 1, 'a booking is saved');
 
 // ---- D. a shop: pick from the shelves, pay at the till

@@ -512,6 +512,9 @@ export class WatchMode {
       bank: (act) => this.bankLines(act),
       hud: ui.placeHud,
       setTags: (t) => ui.setTags(t),
+      get net() {
+        return self.world;
+      },
       others: () => (this.world.crowdPlace === this.desiredPlace() ? this.world.crowd.map((p) => ({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pose: p.pose === 'sit' ? ('sit' as const) : ('stand' as const) })) : []),
     });
     this.arena = new ArenaClient({ game, world: this.world, avatarMesh: (c, p, i) => this.avatarMesh(c, p, i), hud: ui.arenaHud, setTags: (t) => ui.setTags(t) });

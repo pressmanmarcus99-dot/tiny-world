@@ -126,6 +126,7 @@ interface Conn {
   cars?: ParkedCar[];
 }
 
+interface DineTable { host: number; place: string; table: number; cap: number; invited: Set<string>; mode: 'host' | 'split' | 'own'; members: Array<{ id: number; seat: number; total: number | null }> }
 const seatsOfModel = (id: string): number => seatsOf(modelOf(id));
 export interface ParkedCar { i: string; cv: string; x: number; y: number; yaw: number; o: number }
 const CV_RE = /^[a-z]{2,12}:\d{1,9}(:[a-z0-9.]{1,60})?$/;
@@ -362,6 +363,7 @@ export class Social {
   private leavePlace(c: Conn): void {
     if (c.cars?.length) for (const o of this.members(c.place)) if (o.id !== c.id) this.send(o.id, { type: 'parked', id: c.id, cars: [] });
     this.rides.delete(c.id);
+    this.dineDrop(c);
     const t = this.tv.get(c.place);
     if (t?.watchers.delete(c.id)) this.pushTv(c.place);
     c.pos = null;
@@ -380,6 +382,7 @@ export class Social {
     c.place = place;
     for (const o of this.members(place)) if (o.id !== c.id && o.cars?.length) this.send(id, { type: 'parked', id: o.id, cars: o.cars });
     this.pushCars(c);
+    this.dineAvail(c);
     const t = this.tv.get(place);
     if (t) this.send(id, { type: 'tv', place, ch: t.ch, watchers: t.watchers.size });
   }
@@ -1115,6 +1118,137 @@ export class Social {
     if (!t) return;
     for (const c of this.members(place)) this.send(c.id, { type: 'tv', place, ch: t.ch, watchers: t.watchers.size });
     if (t.watchers.size === 0) this.tv.delete(place);
+  }
+
+
+  // ---------------------------------------------------------------- shared restaurant tables
+  /** Open tables: host connection id -> who sits there and how the bill is to be settled. */
+  private dining = new Map<number, DineTable>();
+  private dineNames(t: DineTable): Array<{ id: number; name: string; seat: number; total: number | null }> {
+    return t.members.map((m) => ({ id: m.id, name: this.conns.get(m.id)?.name ?? '?', seat: m.seat, total: m.total }));
+  }
+  private dineTell(t: DineTable): void {
+    const members = this.dineNames(t);
+    for (const m of t.members) this.send(m.id, { type: 'dineMembers', host: t.host, mode: t.mode, members });
+  }
+  /** Tell somebody which open tables they are invited to in the place they are standing in. */
+  private dineAvail(c: Conn): void {
+    const phone = c.account?.phone;
+    const list = phone ? [...this.dining.values()].filter((t) => t.place === c.place && t.host !== c.id && t.invited.has(phone) && !t.members.some((m) => m.id === c.id) && t.members.length < t.cap).map((t) => ({ host: t.host, name: this.conns.get(t.host)?.name ?? '?', table: t.table })) : [];
+    this.send(c.id, { type: 'dineAvail', tables: list });
+  }
+  /** Text the friends you are inviting to dinner. */
+  dineInvite(id: number, m: Record<string, unknown>): void {
+    const c = this.conns.get(id);
+    if (!c?.account || !Array.isArray(m.phones)) return;
+    const label = typeof m.label === 'string' ? m.label.replace(/[^\p{L}\p{N} .'&-]/gu, '').slice(0, 40) : 'the restaurant';
+    const when = typeof m.when === 'string' ? m.when.replace(/[^\p{L}\p{N} :.,'-]/gu, '').slice(0, 30) : 'tonight';
+    let sent = 0;
+    for (const ph of (m.phones as unknown[]).slice(0, 3)) {
+      const t = typeof ph === 'string' ? this.byPhone.get(ph.trim()) : undefined;
+      if (!t || t === c.account) continue;
+      this.deliver(t, { from: c.account.phone, to: t.phone, body: `${c.name} invited you to dinner at ${label} at ${when}. Tell the host you are joining ${c.name}'s table.`, t: this.now() });
+      sent++;
+    }
+    this.send(id, { type: 'dineInvited', sent });
+  }
+  /** The host's table is ready: the invited can now join it. */
+  dineOpen(id: number, m: Record<string, unknown>): void {
+    const c = this.conns.get(id);
+    if (!c || !c.place.startsWith('in:') || !Array.isArray(m.invited)) return;
+    this.dineDrop(c);
+    this.dining.delete(id);
+    const table = Math.floor(Number(m.table));
+    if (!Number.isInteger(table) || table < 0 || table > 40) return;
+    const cap = Math.max(2, Math.min(4, Math.floor(Number(m.seats)) || 4));
+    const invited = new Set((m.invited as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 3));
+    const t: DineTable = { host: id, place: c.place, table, cap, invited, mode: 'own', members: [{ id, seat: -1, total: null }] };
+    this.dining.set(id, t);
+    for (const o of this.members(c.place)) if (o.id !== id) this.dineAvail(o);
+    this.dineTell(t);
+  }
+  dineJoin(id: number, hostId: unknown): void {
+    const c = this.conns.get(id);
+    const t = typeof hostId === 'number' ? this.dining.get(hostId) : undefined;
+    const fail = (error: string) => this.send(id, { type: 'dineErr', error });
+    if (!c || !t || t.place !== c.place) return fail('That table has gone.');
+    if (!c.account || !t.invited.has(c.account.phone)) return fail('That table is private.');
+    if (t.members.some((q) => q.id === id)) return;
+    if (t.members.length >= t.cap) return fail('That table is full.');
+    const taken = new Set(t.members.map((q) => q.seat));
+    let seat = t.cap - 1;
+    while (taken.has(seat) && seat > 0) seat--;
+    t.members.push({ id, seat, total: null });
+    this.send(id, { type: 'dineJoined', host: t.host, name: this.conns.get(t.host)?.name ?? '?', table: t.table, seat });
+    this.dineTell(t);
+    for (const o of this.members(c.place)) this.dineAvail(o);
+  }
+  /** What is on your plate right now, shown to the friends at your table. */
+  dineFood(id: number, dishes: unknown): void {
+    const t = this.tableOf(id);
+    if (!t || !Array.isArray(dishes)) return;
+    const out = (dishes as Array<Record<string, unknown>>).slice(0, 4).filter((d) => typeof d?.p === 'string' && /^[a-z_]{1,16}$/.test(d.p) && Number.isFinite(Number(d.c))).map((d) => ({ p: d.p as string, c: Math.floor(Number(d.c)) & 0xffffff }));
+    for (const m of t.members) if (m.id !== id) this.send(m.id, { type: 'dineFood', id, dishes: out });
+  }
+  dineMode(id: number, mode: unknown): void {
+    const t = this.dining.get(id);
+    if (!t || (mode !== 'host' && mode !== 'split' && mode !== 'own')) return;
+    t.mode = mode;
+    this.dineTell(t);
+  }
+  /** Somebody is ready to settle: once everyone at the table is, each is told what they owe. */
+  dineBill(id: number, total: unknown, alone: unknown): void {
+    const t = this.tableOf(id);
+    const m = t?.members.find((q) => q.id === id);
+    const amt = Number(total);
+    if (!t || !m || !Number.isFinite(amt) || amt < 0 || amt > 100000) return;
+    m.total = Math.round(amt * 100) / 100;
+    if (alone === true) {
+      this.send(id, { type: 'dineDue', amount: m.total, sum: m.total, mode: 'own' });
+      t.members = t.members.filter((q) => q.id !== id);
+      this.dineAfter(t);
+      return;
+    }
+    this.dineTell(t);
+    this.dineSettle(t);
+  }
+  private tableOf(id: number): DineTable | undefined {
+    for (const t of this.dining.values()) if (t.members.some((m) => m.id === id)) return t;
+    return undefined;
+  }
+  private dineSettle(t: DineTable): void {
+    if (!t.members.length || t.members.some((m) => m.total === null)) return;
+    const sum = Math.round(t.members.reduce((a, m) => a + (m.total ?? 0), 0) * 100) / 100;
+    const hostIn = t.members.some((m) => m.id === t.host);
+    const mode = t.mode === 'host' && !hostIn ? 'own' : t.mode;
+    const n = t.members.length;
+    for (const m of t.members) {
+      const amount = mode === 'host' ? (m.id === t.host ? sum : 0) : mode === 'split' ? Math.ceil((sum / n) * 100) / 100 : (m.total ?? 0);
+      this.send(m.id, { type: 'dineDue', amount, sum, mode });
+    }
+    t.members = [];
+    this.dineAfter(t);
+  }
+  /** Take a member off the table (paid, or left the room). The table closes when it is empty. */
+  dineLeave(id: number): void {
+    const t = this.tableOf(id);
+    if (!t) return;
+    t.members = t.members.filter((m) => m.id !== id);
+    for (const m of t.members) this.send(m.id, { type: 'dineFood', id, dishes: [] });
+    this.dineAfter(t);
+  }
+  private dineAfter(t: DineTable): void {
+    if (!t.members.length) {
+      this.dining.delete(t.host);
+      for (const o of this.members(t.place)) this.dineAvail(o);
+      return;
+    }
+    this.dineTell(t);
+    this.dineSettle(t);
+  }
+  /** Somebody left the room: they leave their table. A host's table stays open for the guests still at it (they pay their own). */
+  private dineDrop(c: Conn): void {
+    this.dineLeave(c.id);
   }
 
   // ---------------------------------------------------------------- texting

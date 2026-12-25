@@ -97,7 +97,7 @@ export interface SaveData {
   stocks: Record<string, Holding>;
   look: string;
   /** Table bookings at sit-down restaurants (see places.ts). */
-  reservations: Array<{ place: string; at: number; party: number }>;
+  reservations: Array<{ place: string; at: number; party: number; invited?: string[] }>;
   /** Delivery orders paid for and not yet collected (see delivery.ts). */
   /** Goods bought in shops and not used yet. */
   bag: Bag;
@@ -276,9 +276,10 @@ function cleanReservations(v: unknown): SaveData['reservations'] {
   if (!Array.isArray(v)) return [];
   const out: SaveData['reservations'] = [];
   for (const r of v.slice(-12)) {
-    const o = r as { place?: unknown; at?: unknown; party?: unknown };
+    const o = r as { place?: unknown; at?: unknown; party?: unknown; invited?: unknown };
     if (typeof o?.place !== 'string' || o.place.length > 24 || !Number.isFinite(o.at) || !Number.isInteger(o.party) || (o.party as number) < 1 || (o.party as number) > 6) continue;
-    out.push({ place: o.place, at: Math.floor(o.at as number), party: o.party as number });
+    const inv = Array.isArray(o.invited) ? o.invited.filter((x): x is string => typeof x === 'string' && /^[\d-]{3,14}$/.test(x)).slice(0, 3) : [];
+    out.push({ place: o.place, at: Math.floor(o.at as number), party: o.party as number, ...(inv.length ? { invited: inv } : {}) });
   }
   return out;
 }
@@ -921,7 +922,7 @@ export class Wallet {
     this.save();
   }
 
-  addReservation(r: { place: string; at: number; party: number }, nowMs = Date.now()): void {
+  addReservation(r: { place: string; at: number; party: number; invited?: string[] }, nowMs = Date.now()): void {
     this.data.reservations = this.data.reservations.filter((x) => x.at > nowMs - 120_000 && !(x.place === r.place && x.at === r.at));
     this.data.reservations.push(r);
     this.save();

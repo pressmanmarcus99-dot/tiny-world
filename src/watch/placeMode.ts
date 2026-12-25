@@ -17,6 +17,7 @@ import { buildRoom, propMesh, trayMesh } from './placeScene';
 import { clockText, dayAt, hourAt } from './gameClock';
 import { kindOf } from './bag';
 import type { Building } from './city';
+import type { WorldClient } from '../net/worldClient';
 
 type PanelSpec = { id: string; title: string; lines: string[]; side?: boolean; tabs?: Array<{ id: string; label: string; on?: boolean }>; cards?: Array<{ id: string; label: string; sub?: string; on?: boolean }>; buttons: Array<{ id: string; label: string; cls?: 'go' | 'warn'; disabled?: boolean }> };
 
@@ -37,6 +38,7 @@ export interface PlaceCtx {
   setTags(tags: Array<{ x: number; y: number; text: string }>): void;
   /** Other real players in this same shop or restaurant right now (room coordinates). */
   others(): Array<{ id: number; name: string; x: number; y: number; z: number; yaw: number; pose: Pose }>;
+  net: WorldClient;
 }
 
 type Step = { go: { x: number; y: number } } | { wait: number } | { fn: () => void } | { face: number };
@@ -168,6 +170,10 @@ export class PlaceClient {
     this.held = [];
     this.cart = [];
     this.dine = null;
+    this.share = null;
+    this.pendingRes = null;
+    this.ctx.net.dineTables = [];
+    this.ctx.net.onDine = (ev) => this.onDine(ev);
     this.svc = null;
     this.wash = null;
     this.me = { mode: 'walk' };
@@ -192,6 +198,8 @@ export class PlaceClient {
 
   leave(): void {
     this.active = false;
+    this.share = null;
+    this.ctx.net.onDine = () => {};
     this.ctx.hud.classList.add('hidden');
     this.ctx.setTags([]);
   }
@@ -448,6 +456,7 @@ export class PlaceClient {
     this.updateGuests(dt);
     this.updateOrders(dt);
     this.updateDine(dt);
+    this.syncFood();
     this.updateService(dt);
     this.updateEating(dt);
     const wk = this.ctx.walker;
@@ -693,6 +702,10 @@ export class PlaceClient {
     const lines = [`${h.name} (host): "${a.greet}"`, `${a.tables - tablesTaken(a, now).taken} of ${a.tables} tables free right now.`];
     if (res) lines.push(`You have a reservation for ${res.party} at ${clockText(hourAt(res.at))}.`);
     const buttons: PanelSpec['buttons'] = [];
+    for (const t of this.ctx.net.dineTables) {
+      lines.push(`${t.name} has invited you to their table.`);
+      buttons.push({ id: `joinT:${t.host}`, label: `Join ${t.name}'s table`, cls: 'go' });
+    }
     for (let p = 1; p <= 4; p++) buttons.push({ id: `party:${p}`, label: res ? `Check in: table for ${p}${p === res.party ? '  (your booking)' : ''}` : `A table for ${p}`, cls: res && p === res.party ? 'go' : undefined });
     buttons.push({ id: 'reserve', label: 'Make a reservation for later' }, { id: 'chat', label: 'Chat with the host' }, { id: 'close', label: 'Never mind' });
     this.ctx.panel({ id: 'pl:host', title: this.label.toUpperCase(), lines, buttons });
@@ -716,7 +729,7 @@ export class PlaceClient {
     const res = reservationAt(this.ctx.wallet.data.reservations, this.bid, now);
     const wait = res ? 0 : waitForTable(a, now, party);
     const h = this.clerkNpc;
-    const mk = (stage: Dine['stage'], readyAt: number): Dine => ({ stage, party, table: -1, seat: null, readyAt, ordered: [], pending: [], cart: [], tab: 'drink', course: null, cookDone: 0, eatLeft: 0, eatTotal: 0, waiterBusy: false, billPaid: false, firedAt: 0, note: '', onTable: [], lastCourseDone: 0 });
+    const mk = (stage: Dine['stage'], readyAt: number): Dine => this.newDine(stage, party, readyAt);
     if (res) {
       this.ctx.wallet.dropReservation(res.place, res.at);
       this.say(h, `Yes, of course, your booking. Right this way!`, 5);
@@ -726,6 +739,10 @@ export class PlaceClient {
       if (ti < 0) ti = 0;
       this.dine = mk('called', 0);
       this.dine.table = ti;
+      if (res?.invited?.length) {
+        this.share = { host: this.ctx.net.you.id, hostName: 'you', isHost: true, seat: null, due: null, reported: false };
+        this.ctx.net.dineOpen(ti, res.invited, this.layout.tables[ti].seats.length);
+      }
       this.tableState[ti] = 'yours';
       for (const o of this.guests) if (o.table === ti && o.state === 'sit') {
         o.state = 'leave';
@@ -751,7 +768,8 @@ export class PlaceClient {
     const t = this.layout.tables[d.table];
     const wk = this.ctx.walker;
     let best: { seat: Seat; dist: number } | null = null;
-    for (const s of t.seats) {
+    const mine = this.share && !this.share.isHost && this.share.seat !== null ? t.seats[Math.min(this.share.seat, t.seats.length - 1)] : null;
+    for (const s of mine ? [mine] : t.seats) {
       const dist = Math.hypot(s.x - wk.x, s.y - wk.y);
       if (!best || dist < best.dist) best = { seat: s, dist };
     }
@@ -897,6 +915,7 @@ export class PlaceClient {
   private billPanel(): void {
     const d = this.dine;
     if (!d) return;
+    if (this.share) return this.sharedBillPanel();
     const bill = total(d.ordered);
     const w = this.byRole('waiter', 0)!;
     this.ctx.panel({
@@ -907,9 +926,110 @@ export class PlaceClient {
     });
   }
 
+  // ------------------------------------------------------------------ eating together
+  /** Set while you sit at a table shared with friends. */
+  private share: { host: number; hostName: string; isHost: boolean; seat: number | null; due: number | null; reported: boolean } | null = null;
+  private pendingRes: Reservation | null = null;
+  private invSel = new Set<string>();
+
+  /** The dishes your friends have in front of them (connection id -> dishes), and what we last told them about ours. */
+  private friendFood = new Map<number, Array<{ p: string; c: number }>>();
+  private foodSig = '';
+  private syncFood(): void {
+    if (!this.share) {
+      if (this.foodSig) this.foodSig = '';
+      if (this.friendFood.size) this.friendFood.clear();
+      return;
+    }
+    const dishes = (this.dine?.onTable ?? []).map((o) => ({ p: o.prop, c: o.col }));
+    const sig = JSON.stringify(dishes);
+    if (sig !== this.foodSig) {
+      this.foodSig = sig;
+      this.ctx.net.dineFood(dishes);
+    }
+  }
+
+  private newDine(stage: Dine['stage'], party: number, readyAt: number): Dine {
+    return { stage, party, table: -1, seat: null, readyAt, ordered: [], pending: [], cart: [], tab: 'drink', course: null, cookDone: 0, eatLeft: 0, eatTotal: 0, waiterBusy: false, billPaid: false, firedAt: 0, note: '', onTable: [], lastCourseDone: 0 };
+  }
+
+  private invitePanel(): void {
+    const r = this.pendingRes;
+    if (!r) return;
+    const friends = this.ctx.net.friends;
+    const chosen = [...this.invSel];
+    this.ctx.panel({
+      id: 'pl:invite',
+      title: 'INVITE FRIENDS',
+      lines: [`Table for ${r.party} at ${clockText(hourAt(r.at))}. Text up to ${Math.min(3, r.party - 1)} friend${r.party === 2 ? '' : 's'} by phone number: they can join your table when you sit down and order with you.`, chosen.length ? `Inviting: ${chosen.join(', ')}` : 'Nobody invited yet.'],
+      buttons: [...friends.map((f) => ({ id: `inv:${f.phone}`, label: `${this.invSel.has(f.phone) ? '✓ ' : ''}${f.name} (${f.phone})` })), { id: 'invnum', label: 'Invite a phone number…' }, { id: 'invdone', label: chosen.length ? 'Book and send the invitations' : 'Book without inviting anyone', cls: 'go' }],
+    });
+  }
+
+  private sharedBillPanel(): void {
+    const d = this.dine!;
+    const sh = this.share!;
+    const net = this.ctx.net;
+    const bill = total(d.ordered);
+    const w = this.byRole('waiter', 0)!;
+    const lines = [`${w.name}: "Shall I put it together, or separately?"`, ...d.ordered.map((o) => `${o.name}   ${money(o.price)}`), `Your own items ${money(bill)}`];
+    const mem = net.dine?.members ?? [];
+    const modeName = { host: `${sh.isHost ? 'You pay' : 'The host pays'} for everyone`, split: 'Split the check equally', own: 'Everyone pays for their own' }[net.dine?.mode ?? 'own'];
+    lines.push(`How we pay: ${modeName}`);
+    for (const m of mem) lines.push(`${m.name}: ${m.total === null ? 'still looking at the bill' : `ready (${money(m.total)})`}`);
+    const buttons: PanelSpec['buttons'] = [];
+    if (sh.due !== null) {
+      const due = sh.due;
+      lines.push(due > 0 ? `You owe ${money(due)}. Tip the waiter?` : 'This one is on the host. Thank them!');
+      buttons.push(...TIPS.map((p) => ({ id: `tip:${p}`, label: due === 0 ? 'Thank you!' : p === 0 ? `No tip  ·  pay ${money(due)}` : `${p}% tip (${money(tipFor(due, p))})  ·  pay ${money(due + tipFor(due, p))}`, disabled: this.ctx.wallet.money < due + tipFor(due, p), cls: p === 15 ? ('go' as const) : undefined })).filter((b, i) => due > 0 || i === 0));
+    } else {
+      if (sh.isHost) buttons.push({ id: 'smode:host', label: 'I will pay for everyone', cls: net.dine?.mode === 'host' ? 'go' : undefined }, { id: 'smode:split', label: 'Split the check equally', cls: net.dine?.mode === 'split' ? 'go' : undefined }, { id: 'smode:own', label: 'Each pays for their own', cls: net.dine?.mode === 'own' ? 'go' : undefined });
+      if (!sh.reported) buttons.push({ id: 'ssend', label: 'We are ready to settle', cls: 'go' });
+      else lines.push('Waiting for the others at the table…');
+      buttons.push({ id: 'salone', label: 'Just pay my own part now', cls: 'warn' });
+    }
+    buttons.push({ id: 'close', label: 'Not yet' });
+    this.ctx.panel({ id: 'pl:bill', title: 'THE BILL', lines, buttons });
+  }
+
+  /** News from the server about friends at your table. */
+  private onDine(ev: { kind: string; [k: string]: unknown }): void {
+    if (!this.active) return;
+    if (ev.kind === 'joined') {
+      const t = Number(ev.table);
+      const l = this.layout;
+      const host = this.clerkNpc;
+      this.share = { host: Number(ev.host), hostName: String(ev.name), isHost: false, seat: Number(ev.seat), due: null, reported: false };
+      const d = this.newDine('called', 1, 0);
+      d.table = t;
+      this.dine = d;
+      this.tableState[t] = 'yours';
+      const tbl = l.tables[t];
+      this.say(host, `${this.share.hostName}'s guest? This way, please!`, 5);
+      if (tbl) host.steps = [{ go: { x: tbl.x - 1.3, y: tbl.y - 0.2 } }, { face: 0 }, { wait: 40 }, { go: { x: l.host!.x, y: l.host!.y } }, { face: l.host!.yaw }];
+      this.ctx.toast(`Follow ${host.name} to ${this.share.hostName}'s table, then press E or F next to your seat. You order for yourself.`, 5000);
+    } else if (ev.kind === 'food') {
+      const dishes = (ev.dishes as Array<{ p: string; c: number }>) ?? [];
+      if (dishes.length) this.friendFood.set(Number(ev.id), dishes);
+      else this.friendFood.delete(Number(ev.id));
+    } else if (ev.kind === 'due' && this.share) {
+      this.share.due = Number(ev.amount);
+      this.ctx.toast(Number(ev.amount) > 0 ? `Your share of the bill: ${money(Number(ev.amount))}.` : 'The host is paying your bill.', 3500);
+      if (this.dine && this.dine.stage === 'bill') this.billPanel();
+    } else if (ev.kind === 'err') this.ctx.toast(String(ev.error), 2800);
+    else if (ev.kind === 'invited') this.ctx.toast(`${ev.sent} invitation${ev.sent === 1 ? '' : 's'} texted.`, 2200);
+    else if (ev.kind === 'members') {
+      const ids = new Set((this.ctx.net.dine?.members ?? []).map((m) => m.id));
+      for (const k of [...this.friendFood.keys()]) if (!ids.has(k)) this.friendFood.delete(k);
+    }
+    if ((ev.kind === 'members' || ev.kind === 'avail') && this.dine && this.dine.stage === 'bill' && this.share && this.share.due === null) {
+      /* the bill panel shows who is ready the next time it is opened */
+    }
+  }
+
   private payBill(pct: number): void {
     const d = this.dine!;
-    const bill = total(d.ordered);
+    const bill = this.share && this.share.due !== null ? this.share.due : total(d.ordered);
     const tip = tipFor(bill, pct);
     const wl = this.ctx.wallet;
     if (!wl.add(-(bill + tip))) return void this.ctx.toast('Not enough money for that.', 2000);
@@ -922,6 +1042,11 @@ export class PlaceClient {
     this.ctx.closePanel();
     this.ctx.toast(`Paid ${money(bill)}${tip ? ` + ${money(tip)} tip` : ''}.  ${w.name}: "${r.line}"`, 4500);
     if (this.tableState[d.table] === 'yours') this.tableState[d.table] = 'dirty';
+    if (this.share) {
+      this.ctx.net.dineLeave();
+      this.share = null;
+      this.friendFood.clear();
+    }
     this.eaten.clear();
     this.servedCourses.clear();
     const l = this.layout;
@@ -1150,6 +1275,10 @@ export class PlaceClient {
     if (id === 'close') return this.ctx.closePanel();
     switch (kind) {
       case 'pl:host': {
+        if (id.startsWith('joinT:')) {
+          this.ctx.closePanel();
+          return this.ctx.net.dineJoin(Number(id.slice(6)));
+        }
         if (id.startsWith('party:')) return this.sitDownRequest(Number(id.slice(6)));
         if (id === 'reserve') return this.reservePanel(2);
         if (id === 'chat') return this.chat();
@@ -1170,6 +1299,11 @@ export class PlaceClient {
         if (id.startsWith('book:')) {
           const [, p, at] = id.split(':');
           const r: Reservation = { place: this.bid, at: Number(at), party: Number(p) };
+          if (r.party >= 2) {
+            this.pendingRes = r;
+            this.invSel = new Set();
+            return this.invitePanel();
+          }
           this.ctx.wallet.addReservation(r, this.ctx.now());
           this.ctx.closePanel();
           this.say(this.clerkNpc, `Booked: a table for ${p} at ${clockText(hourAt(r.at))}. See you then!`, 6);
@@ -1205,8 +1339,48 @@ export class PlaceClient {
         }
         return;
       }
+      case 'pl:invite': {
+        const r = this.pendingRes;
+        if (!r) return;
+        if (id.startsWith('inv:')) {
+          const ph = id.slice(4);
+          if (this.invSel.has(ph)) this.invSel.delete(ph);
+          else if (this.invSel.size < Math.min(3, r.party - 1)) this.invSel.add(ph);
+          else this.ctx.toast(`A table for ${r.party} has room for ${r.party - 1} guest${r.party === 2 ? '' : 's'}.`, 2000);
+          return this.invitePanel();
+        }
+        if (id === 'invnum') {
+          const v = (window.prompt('Phone number of the friend to invite (like 555-0123):') ?? '').trim();
+          if (/^[\d-]{3,14}$/.test(v) && this.invSel.size < Math.min(3, r.party - 1)) this.invSel.add(v);
+          else if (v) this.ctx.toast('That does not look like a phone number, or the table is full.', 2200);
+          return this.invitePanel();
+        }
+        if (id === 'invdone') {
+          const phones = [...this.invSel];
+          if (phones.length) r.invited = phones;
+          this.ctx.wallet.addReservation(r, this.ctx.now());
+          if (phones.length) this.ctx.net.dineInvite(phones, this.label, `${clockText(hourAt(r.at))}`);
+          this.pendingRes = null;
+          this.ctx.closePanel();
+          this.say(this.clerkNpc, `Booked: a table for ${r.party} at ${clockText(hourAt(r.at))}. See you then!`, 6);
+          this.ctx.toast(`Reserved: table for ${r.party} at ${clockText(hourAt(r.at))} at ${this.label}.${phones.length ? ' Your friends have been texted.' : ''}`, 4500);
+        }
+        return;
+      }
       case 'pl:bill': {
         if (id.startsWith('tip:')) this.payBill(Number(id.slice(4)));
+        else if (id.startsWith('smode:')) {
+          this.ctx.net.dineMode(id.slice(6));
+          this.billPanel();
+        } else if (id === 'ssend' && this.dine && this.share) {
+          this.share.reported = true;
+          this.ctx.net.dineBill(total(this.dine.ordered));
+          this.billPanel();
+        } else if (id === 'salone' && this.dine && this.share) {
+          this.share.reported = true;
+          this.ctx.net.dineBill(total(this.dine.ordered), true);
+          this.billPanel();
+        }
         return;
       }
       case 'pl:talk': {
@@ -1530,6 +1704,12 @@ export class PlaceClient {
     if (d && d.table >= 0) {
       const t = l.tables[d.table];
       d.onTable.forEach((o, i) => r.draw(this.propFor(o.prop, o.col), mat4Translation(t.x + (i % 2 ? 0.25 : -0.25), t.y + (i < 2 ? 0 : 0.25) + (d.seat ? (d.seat.y > t.y ? 0.1 : -0.1) : 0), 0.77)));
+      // friends' dishes, in front of wherever each friend is sitting
+      for (const [fid, dishes] of this.friendFood) {
+        const f = this.ctx.others().find((q) => q.id === fid);
+        if (!f) continue;
+        dishes.forEach((o, i) => r.draw(this.propFor(o.p as Offer['prop'], o.c), mat4Translation(t.x + (f.x - t.x) * 0.45 + (i % 2 ? 0.2 : -0.2), t.y + (f.y - t.y) * 0.45 + (i < 2 ? 0 : 0.2), 0.77)));
+      }
       if (d.stage === 'called' || d.stage === 'waiting') tag(t.x, t.y, 1.3, d.stage === 'called' ? 'RESERVED for you' : '');
     }
     for (const o of this.orders) {

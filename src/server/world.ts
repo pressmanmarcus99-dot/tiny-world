@@ -157,6 +157,27 @@ export class World {
       case 'ride':
         this.social.ride(id, m.owner, m.car);
         break;
+      case 'dineInvite':
+        this.social.dineInvite(id, m);
+        break;
+      case 'dineOpen':
+        this.social.dineOpen(id, m);
+        break;
+      case 'dineJoin':
+        this.social.dineJoin(id, m.host);
+        break;
+      case 'dineMode':
+        this.social.dineMode(id, m.mode);
+        break;
+      case 'dineBill':
+        this.social.dineBill(id, m.total, m.alone);
+        break;
+      case 'dineFood':
+        this.social.dineFood(id, m.dishes);
+        break;
+      case 'dineLeave':
+        this.social.dineLeave(id);
+        break;
       case 'rideLeave':
         this.social.rideLeave(id);
         break;

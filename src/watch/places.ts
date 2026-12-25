@@ -241,6 +241,8 @@ export interface Reservation {
   /** Wall-clock ms of the table time. */
   at: number;
   party: number;
+  /** Phone numbers of friends invited to the table (they can join it once it is ready). */
+  invited?: string[];
 }
 /** Table times you can book: every half game-hour from 1 to 4 game hours from now that falls inside opening hours. */
 export function reservationSlots(a: Arch, nowMs: number): number[] {
