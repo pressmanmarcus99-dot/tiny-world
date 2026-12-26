@@ -10,7 +10,7 @@ import { projectPoint, type Pose } from './avatars';
 import type { Walker } from './walker';
 import type { WorldClient } from '../net/worldClient';
 import {
-  BALL_KINDS, BATTER_BOX, BENCHES, DIA, GATE, HOOPS, KIOSKS, MOUND, SPORTS, SPORT_NAME, TEAM_COLOR, TEAM_NAME, THREE, newBall, parkBlocked, stepBall,
+  BALL_KINDS, BATTER_BOX, BENCHES, DIA, FOOT_MID, GATE, HOOPS, KIOSKS, MOUND, SPORTS, SPORT_NAME, TEAM_COLOR, TEAM_NAME, THREE, newBall, parkBlocked, stepBall,
   type Ball, type BallKind, type Sport, type Team,
 } from './parkGames';
 import { SeasonFx } from './seasonFx';
