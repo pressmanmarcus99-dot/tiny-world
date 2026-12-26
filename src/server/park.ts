@@ -1055,7 +1055,8 @@ export class ParkSim {
         const dir=team==='A'?1:-1;
         if(ball.h===b.id){
           const goal=team==='A'?FOOT.goalRed:FOOT.goalBlue;
-          if(this.fb.live) { move(b,goal-dir*1.2,b.y,5.2); if(Math.abs(b.x-goal)<1.4)this.touchdown(b.id,team); }
+          if(!this.fb.live && this.fb.snapper===b.id && this.cool(`botsnap${b.id}`,.9)) this.act(b.id,b,{a:'act',power:.5});
+          else if(this.fb.live) { move(b,goal-dir*1.2,b.y,5.2); if(Math.abs(b.x-goal)<1.4)this.touchdown(b.id,team); }
         }else if(holder&&ownHolder){
           // Receivers spread into lanes instead of crowding the ball carrier.
           const lane=(Math.abs(b.id)%3)-1;move(b,holder.x+dir*(5+Math.abs(lane)*2),holder.y+lane*4,4.0);
