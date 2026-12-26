@@ -22,13 +22,15 @@ function setupLivescapeTitle(): void {
   }
   const brand = document.getElementById('intro-brand');
   const credit = document.getElementById('intro-credit');
+  const startGate = document.getElementById('intro-start-gate');
+  const startButton = document.getElementById('intro-start-button');
   const videoWrap = document.getElementById('intro-video-wrap');
   const video = document.getElementById('intro-video') as HTMLVideoElement | null;
   const menu = document.getElementById('title-menu');
   const fill = document.getElementById('title-loading-fill') as HTMLElement | null;
   const copy = document.getElementById('title-loading-copy');
   const music = document.getElementById('livescape-title-audio') as HTMLAudioElement | null;
-  if (!brand || !credit || !videoWrap || !video || !menu || !fill || !copy || !music) return;
+  if (!brand || !credit || !startGate || !startButton || !videoWrap || !video || !menu || !fill || !copy || !music) return;
 
   let loadingDone = false;
   let musicDone = false;
@@ -105,11 +107,17 @@ function setupLivescapeTitle(): void {
 
   window.setTimeout(() => {
     credit.classList.remove('active');
+    startGate.classList.add('active');
+  }, 5000);
+
+  startButton.addEventListener('click', () => {
+    startGate.classList.remove('active');
     videoWrap.classList.add('active');
     video.currentTime = 0;
     void video.play().catch(() => {});
+    // The button click is the user's audio gesture, so the title song can start reliably.
     resumeMusic();
-  }, 5000);
+  }, { once: true });
 
   const messages = [
     'Building your world…', 'Waking up Harborview…', 'Setting the scene…',
