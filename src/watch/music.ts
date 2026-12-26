@@ -167,7 +167,7 @@ export class MusicSystem {
     const staff = document.createElementNS('http://www.w3.org/2000/svg','svg'); staff.setAttribute('viewBox',`0 0 ${Math.max(760, notes.length*42+40)} 150`); staff.setAttribute('width','100%'); staff.setAttribute('height','150'); staff.style.display='block';
     const ns='http://www.w3.org/2000/svg'; const make=(tag:string,attrs:Record<string,string>)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n;};
     for(let j=0;j<5;j++) staff.append(make('line',{x1:'18',x2:String(Math.max(740,notes.length*42+20)),y1:String(42+j*12),y2:String(42+j*12),stroke:'#202020','stroke-width':'1.4'}));
-    staff.append(make('text',{x:'20',y:'98','font-size':'58','font-family':'serif',fill:'#111'})).textContent='𝄞';
+    const clef=make('text',{x:'20',y:'98','font-size':'58','font-family':'serif',fill:'#111'}); clef.textContent='𝄞'; staff.append(clef);
     const heads:SVGElement[]=[];
     notes.forEach((n,i)=>{const x=76+i*42,y=90-(n%9)*6;const stem=make('line',{x1:String(x+7),x2:String(x+7),y1:String(y),y2:String(y-34),stroke:'#111','stroke-width':'1.7'});const note=make('ellipse',{cx:String(x),cy:String(y),rx:'7',ry:'5',fill:'#111',transform:`rotate(-18 ${x} ${y})`});staff.append(stem,note);heads.push(note);});
     const playhead=make('line',{x1:'76',x2:'76',y1:'30',y2:'112',stroke:'#e11d48','stroke-width':'2'});staff.append(playhead);
