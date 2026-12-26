@@ -507,6 +507,11 @@
 
       /* Livescape cinematic startup */
       #intro-video-wrap { position:absolute; inset:0; display:grid; place-items:center; background:#030306; opacity:0; transition:opacity 1.6s ease; }
+      #intro-start-gate { position:absolute; inset:0; z-index:3; display:grid; place-items:center; background:#000; opacity:0; visibility:hidden; transition:opacity .9s ease, visibility .9s ease; }
+      #intro-start-gate.active { opacity:1; visibility:visible; }
+      #intro-start-button { padding:14px 34px; border:1px solid rgba(255,255,255,.72); border-radius:3px; background:transparent; color:#fff; font:700 13px/1 inherit; letter-spacing:.28em; cursor:pointer; transition:background .2s ease,color .2s ease,transform .2s ease; }
+      #intro-start-button:hover { background:#fff; color:#080808; transform:translateY(-2px); }
+      #intro-start-button:focus-visible { outline:2px solid #fff; outline-offset:5px; }
       #intro-video-wrap.active { opacity:1; }
       #intro-video { display:block; width:100%; height:100%; object-fit:contain; background:#030306; }
       #title-screen {
@@ -585,6 +590,7 @@
     <div id="title-screen" aria-label="Livescape title screen">
       <div id="intro-brand" class="title-card active"><div class="brand-name">PRESSMAN GAMES</div></div>
       <div id="intro-credit" class="title-card"><div class="credit-line">Made with the help of<br><strong>Claude and ChatGPT</strong></div></div>
+      <div id="intro-start-gate" aria-label="Start Livescape"><button id="intro-start-button" type="button">START GAME</button></div>
       <div id="intro-video-wrap" aria-label="Livescape opening video"><video id="intro-video" muted playsinline preload="auto" src="/livescape-intro-video.mp4"></video></div>
       <section id="title-menu" aria-label="Livescape">
         <div class="title-content">
