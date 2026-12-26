@@ -114,9 +114,18 @@ function setupLivescapeTitle(): void {
   video.addEventListener('click', () => videoWrap.classList.add('skip-visible'));
   skipButton.addEventListener('click', (event) => {
     event.stopPropagation();
+    // Skip means skip the entire cinematic gate, not merely advance to a
+    // menu that is still waiting for the soundtrack/loading timers.
+    loadingDone = true;
+    musicDone = true;
+    if (fallbackTimer) window.clearTimeout(fallbackTimer);
+    if (autoStartTimer) window.clearTimeout(autoStartTimer);
     video.pause();
+    music.pause();
     videoWrap.classList.remove('skip-visible');
     showSunset();
+    if (autoStartTimer) window.clearTimeout(autoStartTimer);
+    startGame();
   });
 
   startButton.addEventListener('click', () => {
