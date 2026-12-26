@@ -227,7 +227,7 @@ export class MusicSystem {
       this.audio ??= new AudioContext();
       if (this.audio.state === 'suspended') void this.audio.resume();
       const ctx = this.audio, t = ctx.currentTime, f = FREQ[note % 9] * octave;
-      const samplePathExists = false; // Keep the rough screen-recording samples disabled until clean instrument recordings are available.
+      const samplePathExists = instrument === 'Trumpet' || instrument === 'Flute' || instrument === 'Trombone'; // Use the separate recorded note bank for each wind instrument.
       if (samplePathExists) {
         void this.loadInstrumentSample(instrument).then(buffer => {
           if (!buffer || !this.audio) return;
