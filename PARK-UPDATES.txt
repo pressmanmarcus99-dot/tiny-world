@@ -27,3 +27,5 @@ Basketball controls
 Baseball controls
 - Space: standard swing; Z: pull swing; X: opposite-field swing.
 - Hits have a shorter baseline distance; better contact timing produces more power.
+
+Sports AI revision in progress.
