@@ -12,6 +12,7 @@ export class TownMap {
   private yaw = 0;
   private visible = false;
   private expanded = false;
+  private ownedBuildingIds: string[] = [];
 
   constructor() {
     this.root = document.createElement('div');
@@ -78,8 +79,9 @@ export class TownMap {
     if (!visible && this.expanded) this.toggleFull(false);
   }
 
-  update(x: number, y: number, yaw: number): void {
+  update(x: number, y: number, yaw: number, ownedBuildingIds: string[] = []): void {
     this.x = x; this.y = y; this.yaw = yaw;
+    this.ownedBuildingIds = ownedBuildingIds;
     if (this.visible) this.draw();
   }
 
@@ -174,9 +176,22 @@ export class TownMap {
     }
     ctx.fillStyle='#285b38';
     for (const t of TREES) { const p=pt(t.x,t.y);ctx.beginPath();ctx.arc(p[0],p[1],detailed?3:1.6,0,Math.PI*2);ctx.fill(); }
-    // Player marker with heading.
+    // Highlight businesses owned by this player at their real building footprints.
+    for (const id of this.ownedBuildingIds) {
+      const q = BUILDINGS.find(item => item.id === id);
+      if (!q) continue;
+      const center = pt((q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2);
+      const radius = detailed ? 7 : 5;
+      ctx.beginPath(); ctx.arc(center[0], center[1], radius, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffd45c'; ctx.fill(); ctx.strokeStyle = '#18212a'; ctx.lineWidth = 1.5; ctx.stroke();
+      if (detailed) {
+        ctx.fillStyle = '#fff0b0'; ctx.font = 'bold 11px sans-serif';
+        ctx.fillText('OWNED', center[0] + 9, center[1] - 7);
+      }
+    }
+    // Player marker follows the same yaw convention as the third-person camera: yaw 0 = east, positive yaw = north.
     const p=pt(this.x,this.y), r=detailed?12:9;
-    ctx.save();ctx.translate(p[0],p[1]);ctx.rotate(-this.yaw);
+    ctx.save();ctx.translate(p[0],p[1]);ctx.rotate(Math.PI / 2 - this.yaw);
     ctx.fillStyle='#ffcb59';ctx.strokeStyle='#fff';ctx.lineWidth=2;
     ctx.beginPath();ctx.moveTo(0,-r*1.5);ctx.lineTo(r*.8,r);ctx.lineTo(0,r*.55);ctx.lineTo(-r*.8,r);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
     if (detailed) {
