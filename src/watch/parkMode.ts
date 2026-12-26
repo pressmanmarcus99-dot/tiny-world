@@ -269,7 +269,9 @@ export class ParkClient {
     if (this.fireCool > 0) return;
     this.fireCool = 0.35;
     const wk = this.ctx.walker;
-    let mode: 'throw' | 'shoot' = 'throw';
+    let mode: 'throw' | 'shoot' | 'snap' = 'throw';
+    const football = this.snap?.football;
+    if (h.k === 'football' && football?.st === 'play' && !football.live && football.snapper === this.me) mode = 'snap';
     if (h.k === 'basket' && !quick) {
       const dA = Math.hypot(HOOPS.A.x - wk.x, HOOPS.A.y - wk.y);
       const dB = Math.hypot(HOOPS.B.x - wk.x, HOOPS.B.y - wk.y);
@@ -400,7 +402,7 @@ export class ParkClient {
     this.roleSport = sport;
     const choices: Record<Sport, string[]> = {
       football: ['QB','Center','RB','WR','LB','DB'],
-      baseball: ['Pitcher','Catcher','First Base','Second Base','Shortstop','Outfield'],
+      baseball: ['Batter','Pitcher','Catcher','Infielder','Outfielder'],
       basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center'],
     };
     const current = new Map<number,string>((this.snap?.roles?.[sport] ?? []) as Array<[number,string]>);
@@ -479,7 +481,7 @@ export class ParkClient {
     const b = this.benchNear();
     if (this.seatAt) this.prompt = 'F · stand up  ·  move to get up';
     else if (this.charge) this.prompt = 'Release SPACE to throw';
-    else if (h) this.prompt = h.k === 'basket' ? 'Hold SPACE to shoot (release mid-bar) · Q pass' : h.k === 'baseball' ? 'Hold SPACE to throw / pitch · Q quick throw' : 'Hold SPACE to throw · Q quick pass';
+    else if (h) this.prompt = h.k === 'basket' ? 'Hold SPACE to shoot (release mid-bar) · Q pass' : h.k === 'baseball' ? 'Hold SPACE to throw / pitch · Q quick throw' : this.snap?.football?.snapper === this.me && !this.snap?.football?.live ? 'Hold SPACE to snap to QB · Q quick snap' : 'Hold SPACE to throw · Q quick pass';
     else if (k) this.prompt = `E · ${SPORT_NAME[k]} scoreboard (join a team)`;
     else if (this.samNear()) this.prompt = 'E · Talk to Sam · Play catch';
     else if (b) this.prompt = 'F · sit on the bench';
