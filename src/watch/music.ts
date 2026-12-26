@@ -34,6 +34,8 @@ export class MusicSystem {
   private jamTitle = 'Open jam';
   private seq: number[] = [];
   private audio: AudioContext | null = null;
+  private sampleBuffers = new Map<Instrument, AudioBuffer>();
+  private sampleLoads = new Map<Instrument, Promise<AudioBuffer | null>>();
   private nextNote = 0;
   private listeners: Array<{ id: string; name: string; instrument: string }> = [];
   private lastTip = 0;
@@ -198,18 +200,64 @@ export class MusicSystem {
     else if (m.action === 'note' && m.from !== this.world.you.id) this.sound(m.instrument as Instrument, Number(m.note), Number(m.octave));
     if (this.open && this.mode === 'jam') this.render();
   }
+  private async loadInstrumentSample(instrument: Instrument): Promise<AudioBuffer | null> {
+    const paths: Partial<Record<Instrument, string>> = {
+      Trumpet: '/music-samples/trumpet.mp3',
+      Flute: '/music-samples/flute.mp3',
+      Trombone: '/music-samples/trombone.mp3',
+    };
+    const path = paths[instrument];
+    if (!path || !this.audio) return null;
+    const cached = this.sampleBuffers.get(instrument);
+    if (cached) return cached;
+    const pending = this.sampleLoads.get(instrument);
+    if (pending) return pending;
+    const task = fetch(path).then(async response => {
+      if (!response.ok) throw new Error('Instrument sample unavailable');
+      const buffer = await response.arrayBuffer();
+      const decoded = await this.audio!.decodeAudioData(buffer);
+      this.sampleBuffers.set(instrument, decoded);
+      return decoded;
+    }).catch(() => null);
+    this.sampleLoads.set(instrument, task);
+    return task;
+  }
   private sound(instrument: Instrument, note: number, octave: number): void {
     try {
       this.audio ??= new AudioContext();
       if (this.audio.state === 'suspended') void this.audio.resume();
-      const ctx=this.audio, t=ctx.currentTime, f=FREQ[note%9]*octave;
-      const osc=ctx.createOscillator(), gain=ctx.createGain(), filter=ctx.createBiquadFilter();
-      osc.type=instrument==='Flute'?'sine':instrument==='Trumpet'?'sawtooth':instrument==='Trombone'?'triangle':instrument==='Guitar'?'triangle':'square';
-      filter.type='lowpass'; filter.frequency.value=instrument==='Drums'?900:instrument==='Guitar'?2200:instrument==='Flute'?4000:1800;
-      gain.gain.setValueAtTime(0.0001,t); gain.gain.exponentialRampToValueAtTime(instrument==='Drums'?0.16:0.09,t+0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001,t+(instrument==='Guitar'?0.45:instrument==='Drums'?0.12:0.32));
-      osc.frequency.setValueAtTime(instrument==='Drums'?70:f,t);
-      osc.connect(filter); filter.connect(gain); gain.connect(ctx.destination); osc.start(t); osc.stop(t+0.5);
+      const ctx = this.audio, t = ctx.currentTime, f = FREQ[note % 9] * octave;
+      const samplePathExists = instrument === 'Trumpet' || instrument === 'Flute' || instrument === 'Trombone';
+      if (samplePathExists) {
+        void this.loadInstrumentSample(instrument).then(buffer => {
+          if (!buffer || !this.audio) return;
+          const source = this.audio.createBufferSource();
+          const gain = this.audio.createGain();
+          const segment = buffer.duration / 9;
+          const index = Math.max(0, Math.min(8, note % 9));
+          const offset = segment * index;
+          const duration = Math.max(0.08, Math.min(segment, instrument === 'Trombone' ? 0.42 : 0.34));
+          const semitoneRatio = Math.pow(2, (note - 4) / 12) * octave;
+          source.buffer = buffer;
+          source.playbackRate.value = semitoneRatio;
+          gain.gain.setValueAtTime(0.0001, this.audio.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.85, this.audio.currentTime + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.0001, this.audio.currentTime + duration);
+          source.connect(gain); gain.connect(this.audio.destination);
+          source.start(this.audio.currentTime, offset, duration);
+          source.stop(this.audio.currentTime + duration + 0.02);
+        });
+        return;
+      }
+      const osc = ctx.createOscillator(), gain = ctx.createGain(), filter = ctx.createBiquadFilter();
+      osc.type = instrument === 'Guitar' ? 'triangle' : 'square';
+      filter.type = 'lowpass'; filter.frequency.value = instrument === 'Guitar' ? 2200 : 900;
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(instrument === 'Drums' ? 0.16 : 0.09, t + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + (instrument === 'Guitar' ? 0.45 : 0.12));
+      osc.frequency.setValueAtTime(instrument === 'Drums' ? 70 : f, t);
+      osc.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+      osc.start(t); osc.stop(t + 0.5);
     } catch {}
   }
 }
