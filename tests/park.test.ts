@@ -510,3 +510,23 @@ test('football: kickoffs are kicked, fielded, or touch back to the 20-yard line'
   touchback.sim.msg(1,{a:'team',sport:'football',team:'A'}); touchback.sim.msg(2,{a:'team',sport:'football',team:'B'}); touchback.sim.msg(1,{a:'start',sport:'football'}); touchback.step(3);
   assert.equal(touchback.sim.fb.kickoff,false); assert.equal(touchback.sim.balls.football.x,FOOT.x0+10); assert.ok(touchback.say().some((x)=>/Touchback/.test(x)));
 });
+
+test('football: the assigned Center must deliberately snap the ball to the quarterback', () => {
+  const t = mk();
+  t.add(1, FOOT_MID.x - 1, FOOT_MID.y, 0);
+  t.add(2, FOOT_MID.x - 8, FOOT_MID.y + 4, Math.PI);
+  t.add(3, FOOT_MID.x - 5, FOOT_MID.y - 3, 0);
+  t.sim.msg(1, { a: 'team', sport: 'football', team: 'A' });
+  t.sim.msg(3, { a: 'team', sport: 'football', team: 'A' });
+  t.sim.msg(2, { a: 'team', sport: 'football', team: 'B' });
+  t.sim.msg(1, { a: 'role', sport: 'football', role: 'Center' });
+  t.sim.msg(3, { a: 'role', sport: 'football', role: 'QB' });
+  t.sim.msg(1, { a: 'start', sport: 'football' });
+  t.sim.fb.kickoff = false; t.sim.fb.air = false; t.sim.fb.live = false;
+  t.sim.fb.poss = 'A'; t.sim.fb.snapper = 1; t.sim.fb.cool = 0;
+  t.sim.balls.football.h = 1; t.sim.balls.football.z = 0;
+  t.sim.msg(1, { a: 'act', mode: 'snap', power: 0.85 });
+  t.step(0.18);
+  assert.equal(t.sim.fb.live, true, 'the snap starts the play');
+  assert.ok(t.events('snap').length > 0, 'the snap is recorded');
+});

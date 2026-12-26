@@ -157,8 +157,15 @@ export class ParkClient {
     return r.find((x) => x[0] === this.me)?.[1] ?? null;
   }
   mySport(): Sport | null {
-    for (const s of SPORTS) if (this.myTeam(s)) return s;
-    return null;
+    const joined = SPORTS.filter((s) => this.myTeam(s));
+    if (this.panelSport && joined.includes(this.panelSport)) return this.panelSport;
+    const p = this.ctx.walker;
+    const centers: Record<Sport, { x: number; y: number }> = {
+      football: FOOT_MID,
+      baseball: { x: DIA.hx, y: DIA.hy + 12 },
+      basket: { x: (HOOPS.A.x + HOOPS.B.x) / 2, y: (HOOPS.A.y + HOOPS.B.y) / 2 },
+    };
+    return joined.sort((a, b) => Math.hypot(p.x - centers[a].x, p.y - centers[a].y) - Math.hypot(p.x - centers[b].x, p.y - centers[b].y))[0] ?? null;
   }
 
   // ------------------------------------------------------------------ keys
@@ -269,7 +276,9 @@ export class ParkClient {
     if (this.fireCool > 0) return;
     this.fireCool = 0.35;
     const wk = this.ctx.walker;
-    let mode: 'throw' | 'shoot' = 'throw';
+    let mode: 'throw' | 'shoot' | 'snap' = 'throw';
+    const football = this.snap?.football;
+    if (h.k === 'football' && football?.st === 'play' && !football.live && football.snapper === this.me) mode = 'snap';
     if (h.k === 'basket' && !quick) {
       const dA = Math.hypot(HOOPS.A.x - wk.x, HOOPS.A.y - wk.y);
       const dB = Math.hypot(HOOPS.B.x - wk.x, HOOPS.B.y - wk.y);
@@ -373,10 +382,11 @@ export class ParkClient {
       return `${TEAM_NAME[t]} team: ${ns.length ? ns.join(', ') : 'nobody yet'}`;
     };
     const lines = [this.scoreText(s), list('A'), list('B'), ...(this.msgs[s] || g.msg ? [String(g.msg || this.msgs[s])] : []), ...this.rulesFor(s)];
-    if (s === 'baseball' && g.st === 'play') {
-      lines.splice(3, 0, `At bat: ${names.get(g.batter) ?? '-'}  ·  Pitching: ${names.get(g.pitcher) ?? '-'}`);
-      const order = (g.battingOrder?.[g.top ? 'A' : 'B'] ?? []) as number[];
-      lines.splice(4, 0, `Batting order: ${order.map((pid: number, i: number) => `${i + 1}. ${names.get(pid) ?? 'Player'}`).join('  ·  ') || 'Waiting for lineup'}`);
+    if (s === 'baseball') {
+      const lineup = (team: Team) => (g.battingOrder?.[team] ?? roster.filter((r) => r[1] === team).map((r) => r[0])) as number[];
+      const display = (team: Team) => lineup(team).map((pid, i) => `${i + 1}. ${names.get(pid) ?? 'Player'}`).join(' · ') || 'Waiting for lineup';
+      lines.splice(3, 0, `Red batting order: ${display('A')}`, `Blue batting order: ${display('B')}`);
+      if (g.st === 'play') lines.splice(3, 0, `At bat: ${names.get(g.batter) ?? '-'}  ·  Pitching: ${names.get(g.pitcher) ?? '-'}`);
     }
     const both = roster.some((r) => r[1] === 'A') && roster.some((r) => r[1] === 'B');
     const lobby = g.st !== 'play';
@@ -400,7 +410,7 @@ export class ParkClient {
     this.roleSport = sport;
     const choices: Record<Sport, string[]> = {
       football: ['QB','Center','RB','WR','LB','DB'],
-      baseball: ['Pitcher','Catcher','First Base','Second Base','Shortstop','Outfield'],
+      baseball: ['Batter','Pitcher','Catcher','First Base','Second Base','Shortstop','Outfield'],
       basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center'],
     };
     const current = new Map<number,string>((this.snap?.roles?.[sport] ?? []) as Array<[number,string]>);
@@ -479,7 +489,7 @@ export class ParkClient {
     const b = this.benchNear();
     if (this.seatAt) this.prompt = 'F · stand up  ·  move to get up';
     else if (this.charge) this.prompt = 'Release SPACE to throw';
-    else if (h) this.prompt = h.k === 'basket' ? 'Hold SPACE to shoot (release mid-bar) · Q pass' : h.k === 'baseball' ? 'Hold SPACE to throw / pitch · Q quick throw' : 'Hold SPACE to throw · Q quick pass';
+    else if (h) this.prompt = h.k === 'basket' ? 'Hold SPACE to shoot (release mid-bar) · Q pass' : h.k === 'baseball' ? 'Hold SPACE to throw / pitch · Q quick throw' : this.snap?.football?.snapper === this.me && !this.snap?.football?.live ? 'Hold SPACE to snap to QB · Q quick snap' : 'Hold SPACE to throw · Q quick pass';
     else if (k) this.prompt = `E · ${SPORT_NAME[k]} scoreboard (join a team)`;
     else if (this.samNear()) this.prompt = 'E · Talk to Sam · Play catch';
     else if (b) this.prompt = 'F · sit on the bench';
