@@ -203,7 +203,7 @@ export class TownMap {
     }
     // Player marker follows the same yaw convention as the third-person camera: yaw 0 = east, positive yaw = north.
     const p=pt(this.x,this.y), r=detailed?12:9;
-    ctx.save();ctx.translate(p[0],p[1]);ctx.rotate(Math.PI - this.yaw);
+    ctx.save();ctx.translate(p[0],p[1]);ctx.rotate(Math.PI - this.yaw - Math.PI / 2);
     ctx.fillStyle='#ffcb59';ctx.strokeStyle='#fff';ctx.lineWidth=2;
     ctx.beginPath();ctx.moveTo(0,-r*1.5);ctx.lineTo(r*.8,r);ctx.lineTo(0,r*.55);ctx.lineTo(-r*.8,r);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
     if (detailed) {
