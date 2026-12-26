@@ -340,6 +340,7 @@ export class ParkSim {
     if (!this.cool(`t${id}`, 0.35)) return;
     const b = mine;
     const hand = { x: p.x + Math.cos(p.yaw) * 0.35, y: p.y + Math.sin(p.yaw) * 0.35, z: 1.45 };
+    if (b.k === 'football' && this.fb.st === 'play' && !this.fb.live && !this.fb.kickoff && this.fb.snapper === id && m.mode !== 'snap') return;
     if (b.k === 'football' && this.fb.st === 'play' && !this.fb.live && !this.fb.kickoff && this.fb.snapper === id && m.mode === 'snap') {
       const teammates = [...this.roster.football].filter(([pid, team]) => team === this.fb.poss && pid !== id).map(([pid]) => this.person(pid)).filter((v): v is ParkPerson => !!v);
       const qb = teammates.find(v => this.roles.football.get(v.id) === 'QB') ?? teammates.sort((a,b) => (this.fb.poss === 'A' ? b.x-a.x : a.x-b.x))[0];
