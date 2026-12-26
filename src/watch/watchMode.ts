@@ -3625,7 +3625,7 @@ export class WatchMode {
 
   private renderTown(): void {
     const g = this.game;
-    this.townMap.update(this.walker.x, this.walker.y, this.walker.yaw);
+    this.townMap.update(this.walker.x, this.walker.y, this.walker.yaw, Object.entries(this.world.town.businesses).filter(([, business]) => business.mine).map(([id]) => id));
     const r = g.renderer;
     const m = this.townMeshes();
     const { x, y, yaw } = this.walker;
