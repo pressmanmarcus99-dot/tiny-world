@@ -78,6 +78,7 @@ export class ParkSim {
   readonly balls: Record<BallKind, Ball> = { catch: newBall('catch'), football: newBall('football'), baseball: newBall('baseball'), basket: newBall('basket') };
   readonly members = new Set<number>();
   readonly roster: Record<Sport, Map<number, Team>> = { football: new Map(), baseball: new Map(), basket: new Map() };
+  readonly roles: Record<Sport, Map<number, string>> = { football: new Map(), baseball: new Map(), basket: new Map() };
   fb: Football = this.newFootball();
   bb: Baseball = this.newBaseball();
   bk: Basket = this.newBasket();
@@ -128,7 +129,7 @@ export class ParkSim {
     this.samPlayers.delete(id);
     if (!this.samPlayers.size && this.balls.catch.h === -1) this.put(this.balls.catch, this.bots[0].x, this.bots[0].y);
     for (const b of Object.values(this.balls)) if (b.h === id) this.release(b);
-    for (const s of SPORTS) if (this.roster[s].delete(id)) this.rosterChanged(s);
+    for (const s of SPORTS) { this.roles[s].delete(id); if (this.roster[s].delete(id)) this.rosterChanged(s); }
     if (!this.members.size) {
       for (const k of BALL_KINDS) this.put(this.balls[k], SPAWN[k].x, SPAWN[k].y);
       for (const b of this.bots) (b.x = b.home.x), (b.y = b.home.y);
@@ -212,6 +213,16 @@ export class ParkSim {
         if (m.choice === 'yes') { this.samPlayers.add(id); this.say('Sam: Great! Let’s play catch. Throw me the ball and I’ll send it back.'); }
         else if (m.choice === 'stop' || m.choice === 'no') { this.samPlayers.delete(id); this.say(m.choice === 'stop' ? 'Sam: Okay, we’ll stop playing.' : 'Sam: No problem. Maybe another time.'); if (!this.samPlayers.size && this.balls.catch.h === -1) this.put(this.balls.catch, this.bots[0].x, this.bots[0].y); }
         else return;
+        break;
+      case 'role':
+        if (sport && this.roster[sport].has(id) && typeof m.role === 'string') {
+          const allowed: Record<Sport, string[]> = {
+            football: ['QB','Center','RB','WR','LB','DB'],
+            baseball: ['Batter','Pitcher','Catcher','Infielder','Outfielder'],
+            basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center'],
+          };
+          if (allowed[sport].includes(m.role)) { this.roles[sport].set(id, m.role); this.say(`${this.person(id)?.name ?? 'Player'} assigned to ${m.role}.`, sport); }
+        }
         break;
       case 'botFill':
         if (sport) this.fillBots(sport, m.enabled !== false);
@@ -1091,6 +1102,7 @@ export class ParkSim {
       sam: [...this.samPlayers],
       botFill: { ...this.botFill },
       roster: Object.fromEntries(SPORTS.map((s) => [s, [...this.roster[s]]])),
+      roles: Object.fromEntries(SPORTS.map((s) => [s, [...this.roles[s]]])),
       football: { st: this.fb.st, a: this.fb.a, b: this.fb.b, poss: this.fb.poss, down: this.fb.down, fd: n(this.fb.fd), clock: Math.max(0, Math.ceil(this.fb.clock)), live: this.fb.live, try: this.fb.try, kickoff: this.fb.kickoff, snapper: this.fb.snapper, msg: this.msgs.football },
       baseball: { st: this.bb.st, a: this.bb.a, b: this.bb.b, inning: this.bb.inning, top: this.bb.top, outs: this.bb.outs, balls: this.bb.balls, strikes: this.bb.strikes, phase: this.bb.phase, batter: this.bb.batter, pitcher: this.bb.pitcher, runners: this.bb.runners.map((r) => [r.id, r.last]), msg: this.msgs.baseball },
       basket: { st: this.bk.st, a: this.bk.a, b: this.bk.b, clock: Math.max(0, Math.ceil(this.bk.clock)), restrict: this.bk.restrict, msg: this.msgs.basket },
