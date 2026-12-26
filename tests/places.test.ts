@@ -48,7 +48,7 @@ test('every building in the city has an interior, and every restaurant has a men
   let n = 0;
   for (const b of BUILDINGS) {
     const id = archIdFor(b);
-    if (['stadium', 'arena', 'venue', 'site', 'motor', 'transit'].includes(b.kind)) continue;
+    if (['stadium', 'arena', 'venue', 'site', 'motor', 'transit', 'park'].includes(b.kind)) continue;
     assert.ok(id && archOf(id), `${b.id} (${b.kind}) has an interior`);
     n++;
   }

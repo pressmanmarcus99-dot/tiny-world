@@ -11,6 +11,7 @@ function mk(rng: () => number = () => 0.5) {
   const people = new Map<number, ParkPerson>();
   const out: Array<{ id: number; m: Record<string, any> }> = [];
   const sim = new ParkSim((id, m) => out.push({ id, m: m as Record<string, any> }), (id) => people.get(id) ?? null, rng);
+  sim.bots.length = 0;
   const add = (id: number, x: number, y: number, yaw = 0) => {
     people.set(id, { id, name: `P${id}`, x, y, yaw });
     sim.join(id);
@@ -361,4 +362,32 @@ test('bad input is ignored: strangers, wild targets and unknown actions', () => 
   const b = t.sim.balls.catch;
   assert.ok(Math.abs(b.x) < 70 && Math.abs(b.y) < 55, 'the ball stays in the park');
   void launch;
+});
+
+test('Sam, the park regular, runs down a loose ball and throws it back to you', () => {
+  const people = new Map<number, ParkPerson>();
+  const sim = new ParkSim(() => {}, (id) => people.get(id) ?? null, () => 0.5);
+  people.set(1, { id: 1, name: 'P1', x: 0, y: 0, yaw: 0 });
+  sim.join(1);
+  const step = (s: number) => {
+    for (let i = 0; i < Math.round(s * 30); i++) sim.tick(1 / 30);
+  };
+  step(0.1);
+  sim.balls.catch.h = 1;
+  sim.msg(1, { a: 'act', power: 0.5, tx: 18, ty: 6 });
+  step(6);
+  assert.ok([-1, 1].includes(sim.balls.catch.h) || sim.balls.catch.h === 0, 'it is somewhere');
+  // within a few seconds Sam has it and throws it back to the player, who catches it
+  let caught = false;
+  for (let i = 0; i < 20 && !caught; i++) {
+    step(1);
+    if (sim.balls.catch.h === 1) caught = true;
+    else if (sim.balls.catch.h === 0) {
+      const b = sim.balls.catch;
+      if (Math.hypot(b.x - people.get(1)!.x, b.y - people.get(1)!.y) > 2 && b.z < 0.3 && Math.hypot(b.vx, b.vy) < 0.3) {
+        // stuck on the ground far from both: walk over
+      }
+    }
+  }
+  assert.ok(caught, 'Sam returned the ball');
 });

@@ -64,6 +64,12 @@ interface Basket {
 }
 const nearestHoop = (x: number, y: number): Team => (Math.hypot(x - HOOPS.A.x, y - HOOPS.A.y) < Math.hypot(x - HOOPS.B.x, y - HOOPS.B.y) ? 'A' : 'B');
 
+export interface Bot extends ParkPerson {
+  home: { x: number; y: number };
+  wait: number;
+  aim: number;
+}
+
 export class ParkSim {
   readonly balls: Record<BallKind, Ball> = { catch: newBall('catch'), football: newBall('football'), baseball: newBall('baseball'), basket: newBall('basket') };
   readonly members = new Set<number>();
@@ -85,6 +91,16 @@ export class ParkSim {
     private readonly rng: () => number = Math.random,
   ) {}
 
+  /** A person in the park: a real player (their position comes from the world) or Sam, the park regular who plays catch with you. */
+  private person(id: number): ParkPerson | null {
+    if (id < 0) return this.bots.find((b) => b.id === id) ?? null;
+    return this.who(id);
+  }
+  private everyone(): number[] {
+    return [...this.members, ...this.bots.map((b) => b.id)];
+  }
+  readonly bots: Bot[] = [{ id: -1, name: 'Sam', x: 6, y: 4, yaw: 0, home: { x: 6, y: 4 }, wait: 0, aim: 0 }];
+
   private newFootball(): Football {
     return { st: 'lobby', a: 0, b: 0, poss: 'A', down: 1, fd: FOOT_MID.x + 12, los: { ...FOOT_MID }, clock: FOOT_TIME, live: false, air: false, cool: 0 };
   }
@@ -104,7 +120,10 @@ export class ParkSim {
     this.members.delete(id);
     for (const b of Object.values(this.balls)) if (b.h === id) this.release(b);
     for (const s of SPORTS) if (this.roster[s].delete(id)) this.rosterChanged(s);
-    if (!this.members.size) for (const k of BALL_KINDS) this.put(this.balls[k], SPAWN[k].x, SPAWN[k].y);
+    if (!this.members.size) {
+      for (const k of BALL_KINDS) this.put(this.balls[k], SPAWN[k].x, SPAWN[k].y);
+      for (const b of this.bots) (b.x = b.home.x), (b.y = b.home.y);
+    }
   }
   private say(text: string, sport?: Sport): void {
     if (sport) this.msgs[sport] = text;
@@ -131,7 +150,7 @@ export class ParkSim {
     return null;
   }
   private release(b: Ball): void {
-    const p = this.who(b.h);
+    const p = this.person(b.h);
     b.h = 0;
     if (p) {
       b.x = p.x + Math.cos(p.yaw) * 0.4;
@@ -159,7 +178,7 @@ export class ParkSim {
   // ------------------------------------------------------------------ messages from players
   msg(id: number, m: Record<string, unknown>): void {
     if (!this.members.has(id)) return;
-    const p = this.who(id);
+    const p = this.person(id);
     if (!p) return;
     const sport = SPORTS.includes(m.sport as Sport) ? (m.sport as Sport) : null;
     switch (m.a) {
@@ -296,7 +315,7 @@ export class ParkSim {
     if (!this.cool(`s${id}`, 1.1)) return;
     for (const b of Object.values(this.balls)) {
       if (!b.h || b.h === id || b.k !== 'basket') continue;
-      const h = this.who(b.h);
+      const h = this.person(b.h);
       if (!h || Math.hypot(h.x - p.x, h.y - p.y) > 1.15) continue;
       if (this.inPlay('basket') && (this.teamOf(id, b) === null || this.teamOf(id, b) === this.teamOf(b.h, b))) continue;
       if ((this.cd.get(`g${b.h}`) ?? 0) > this.clock) continue;
@@ -352,6 +371,7 @@ export class ParkSim {
     if (this.freeSwing && (this.freeSwing.t -= dt) <= 0) this.freeSwing = null;
     if (this.fb.cool > 0) this.fb.cool -= dt;
     if (this.bk.restrictT > 0 && (this.bk.restrictT -= dt) <= 0) this.bk.restrict = null;
+    this.botsTick(dt);
     for (const b of Object.values(this.balls)) this.stepOne(b, dt);
     const fs = this.freeSwing;
     const bl = this.balls.baseball;
@@ -380,8 +400,8 @@ export class ParkSim {
 
   private stepOne(b: Ball, dt: number): void {
     if (b.h) {
-      const p = this.who(b.h);
-      if (!p || !this.members.has(b.h)) return void this.release(b);
+      const p = this.person(b.h);
+      if (!p || (b.h > 0 && !this.members.has(b.h))) return void this.release(b);
       b.x = p.x + Math.cos(p.yaw) * 0.45;
       b.y = p.y + Math.sin(p.yaw) * 0.45;
       b.z = b.k === 'basket' ? 0.4 + 0.5 * Math.abs(Math.cos(this.clock * 7)) : 1.05;
@@ -404,9 +424,9 @@ export class ParkSim {
     const air = b.z > 0.45;
     let best: ParkPerson | null = null;
     let bd = 1e9;
-    for (const id of this.members) {
+    for (const id of this.everyone()) {
       if (this.heldBy(id)) continue;
-      const p = this.who(id);
+      const p = this.person(id);
       if (!p) continue;
       const d = Math.hypot(p.x - b.x, p.y - b.y);
       if (d > (air ? CATCH_R : PICK_R) || d >= bd) continue;
@@ -440,7 +460,7 @@ export class ParkSim {
     return true;
   }
   private onCatch(id: number, b: Ball, caught: boolean): void {
-    const p = this.who(id)!;
+    const p = this.person(id)!;
     this.event(caught ? 'catch' : 'pick', id, { k: b.k });
     const s = this.sportOf(b);
     if (!s || !this.inPlay(s)) return;
@@ -463,7 +483,7 @@ export class ParkSim {
   private swish(b: Ball, hoop: Team): void {
     const by = b.by;
     const sd = this.shots.get(by) ?? 5;
-    const who = this.who(by);
+    const who = this.person(by);
     if (this.bk.st === 'play' && this.team(by, 'basket')) {
       const pts = sd > THREE ? 3 : 2;
       if (hoop === 'A') this.bk.a += pts;
@@ -486,7 +506,7 @@ export class ParkSim {
     f.clock -= dt;
     if (f.clock <= 0 || f.a >= FOOT_WIN || f.b >= FOOT_WIN) return void this.finish('football', f.a, f.b);
     if (ball.h) {
-      const holder = this.who(ball.h);
+      const holder = this.person(ball.h);
       const t = this.team(ball.h, 'football');
       if (!t || !holder) return;
       if ((t === 'A' && holder.x > FOOT.goalRed) || (t === 'B' && holder.x < FOOT.goalBlue)) return void this.touchdown(ball.h, t);
@@ -494,7 +514,7 @@ export class ParkSim {
       if (f.live)
         for (const [id, ot] of this.roster.football) {
           if (ot === t) continue;
-          const o = this.who(id);
+          const o = this.person(id);
           if (o && Math.hypot(o.x - holder.x, o.y - holder.y) < 0.95) return void this.endDown(ball, holder, `is tagged by ${o.name}`);
         }
     } else if (f.air && (ball.bounces > 0 || resting(ball))) {
@@ -505,7 +525,7 @@ export class ParkSim {
   }
   private touchdown(id: number, t: Team): void {
     const f = this.fb;
-    const p = this.who(id)!;
+    const p = this.person(id)!;
     if (t === 'A') f.a += 6;
     else f.b += 6;
     this.say(`TOUCHDOWN! ${p.name} scores for ${TEAM_NAME[t]}. Red ${f.a}, Blue ${f.b}.`, 'football');
@@ -571,7 +591,7 @@ export class ParkSim {
     const fld = this.idsOf(other(t));
     if (!fld.includes(bb.pitcher)) bb.pitcher = fld[0] ?? 0;
     this.put(this.balls.baseball, MOUND.x, MOUND.y);
-    const b = this.who(bb.batter);
+    const b = this.person(bb.batter);
     if (b) this.say(`${TEAM_NAME[t]} up: ${b.name} at bat. Pitcher: stand on the mound and throw. Batter: stand at the plate and swing (Space).`, 'baseball');
   }
   /** Records an out. True if that was the third and the teams changed places. */
@@ -623,7 +643,7 @@ export class ParkSim {
     if (bb.phase === 'live' && air && b.bounces === 0 && bb.flight === 'air') {
       bb.flight = 'none';
       bb.runners = bb.runners.filter((r) => !(r.id === bb.batter && r.last === 0));
-      this.say(`Caught in the air by ${this.who(id)?.name}! The batter is out.`, 'baseball');
+      this.say(`Caught in the air by ${this.person(id)?.name}! The batter is out.`, 'baseball');
       this.bbOut('Fly out.');
       for (const r of bb.runners) r.forced = false;
     }
@@ -741,7 +761,7 @@ export class ParkSim {
     }
     // runners touch bases
     for (const r of [...bb.runners]) {
-      const p = this.who(r.id);
+      const p = this.person(r.id);
       if (!p || r.last >= 4) continue;
       const next = BASES[r.last];
       if (Math.hypot(p.x - next.x, p.y - next.y) < 1.4) {
@@ -755,10 +775,10 @@ export class ParkSim {
     }
     // outs: a fielder holding the ball tags a runner that is off its base, or stands on the base a forced runner is heading for
     if (ball.h && this.team(ball.h, 'baseball') === (bb.top ? 'B' : 'A')) {
-      const f = this.who(ball.h);
+      const f = this.person(ball.h);
       if (f)
         for (const r of [...bb.runners]) {
-          const p = this.who(r.id);
+          const p = this.person(r.id);
           if (!p) continue;
           const nextBase = BASES[Math.min(3, r.last)];
           const onBase = r.last > 0 && r.last < 4 && Math.hypot(p.x - BASES[r.last - 1].x, p.y - BASES[r.last - 1].y) < 1.4;
@@ -775,9 +795,72 @@ export class ParkSim {
         }
     }
     // the play is over when the ball is back with the pitcher and nobody is running, or after a long while
-    const pp = this.who(bb.pitcher);
+    const pp = this.person(bb.pitcher);
     const back = !!pp && ball.h === bb.pitcher && Math.hypot(pp.x - MOUND.x, pp.y - MOUND.y) < 3.2;
     if ((back && bb.liveT > 2) || bb.liveT > 45) this.bbEndPlay();
+  }
+
+  // ------------------------------------------------------------------ Sam: someone to play catch with
+  /** Where a loose ball will first come down. */
+  private landing(b: Ball): { x: number; y: number; t: number } {
+    const r = BALL_R[b.k];
+    const disc = b.vz * b.vz + 2 * 9.8 * (b.z - r);
+    const t = Math.max(0, (b.vz + Math.sqrt(Math.max(0, disc))) / 9.8);
+    return { x: b.x + b.vx * t * 0.93, y: b.y + b.vy * t * 0.93, t };
+  }
+  private botsTick(dt: number): void {
+    const humans = [...this.members].map((id) => this.who(id)).filter((p): p is ParkPerson => !!p);
+    for (const bot of this.bots) {
+      const ball = this.balls.catch;
+      const goTo = (x: number, y: number, speed: number): number => {
+        const dx = x - bot.x, dy = y - bot.y;
+        const d = Math.hypot(dx, dy);
+        if (d > 0.15) {
+          const k = Math.min(1, (speed * dt) / d);
+          bot.x += dx * k;
+          bot.y += dy * k;
+          bot.yaw = Math.atan2(dy, dx);
+        }
+        return d;
+      };
+      const face = (x: number, y: number): void => void (bot.yaw = Math.atan2(y - bot.y, x - bot.x));
+      bot.wait -= dt;
+      if (!humans.length) continue;
+      const nearest = humans.reduce((a, b) => (Math.hypot(a.x - bot.x, a.y - bot.y) < Math.hypot(b.x - bot.x, b.y - bot.y) ? a : b));
+      if (ball.h === bot.id) {
+        // throw it back to the nearest person, once there is a good gap between us
+        const d = Math.hypot(nearest.x - bot.x, nearest.y - bot.y);
+        if (d < 9) goTo(bot.x - (nearest.x - bot.x), bot.y - (nearest.y - bot.y), 3.2);
+        else face(nearest.x, nearest.y);
+        if (d >= 8 && bot.wait <= 0) {
+          bot.wait = 0.8;
+          const lead = 0.5;
+          this.act(bot.id, bot, { a: 'act', power: 0.5, tx: nearest.x + (Math.cos(nearest.yaw) * (nearest.x === bot.x ? 0 : 0) + 0) * lead, ty: nearest.y });
+          bot.wait = 2.2;
+        }
+        continue;
+      }
+      if (ball.h) {
+        // someone else has the ball: stand a good throw away from them, facing them, ready to catch
+        const holder = this.person(ball.h);
+        if (holder) {
+          const dx = bot.x - holder.x, dy = bot.y - holder.y;
+          const d = Math.hypot(dx, dy) || 1;
+          const want = 11;
+          if (Math.abs(d - want) > 2.5) goTo(holder.x + (dx / d) * want, holder.y + (dy / d) * want, 3.5);
+          face(holder.x, holder.y);
+        }
+        continue;
+      }
+      // the ball is loose: go and get it (to where it will come down, if it is in the air)
+      const speed = Math.hypot(ball.vx, ball.vy);
+      const inFlight = ball.z > 0.4 || speed > 1.5;
+      const t = inFlight ? this.landing(ball) : { x: ball.x, y: ball.y, t: 0 };
+      const dist = Math.hypot(t.x - bot.x, t.y - bot.y);
+      // only chase what is coming down on the lawn side of the park, and what is within reach
+      if (dist < 30 && bot.wait <= 0) goTo(t.x, t.y, 5.2);
+      else if (Math.hypot(bot.home.x - bot.x, bot.home.y - bot.y) > 3) goTo(bot.home.x, bot.home.y, 2.4);
+    }
   }
 
   // ------------------------------------------------------------------ snapshots for the clients
@@ -790,6 +873,7 @@ export class ParkSim {
         const b = this.balls[k];
         return [n(b.x), n(b.y), n(b.z), n(b.vx), n(b.vy), n(b.vz), b.h];
       }),
+      bots: this.bots.map((b) => [b.id, b.name, n(b.x), n(b.y), n(b.yaw)]),
       roster: Object.fromEntries(SPORTS.map((s) => [s, [...this.roster[s]]])),
       football: { st: this.fb.st, a: this.fb.a, b: this.fb.b, poss: this.fb.poss, down: this.fb.down, fd: n(this.fb.fd), clock: Math.max(0, Math.ceil(this.fb.clock)), live: this.fb.live, msg: this.msgs.football },
       baseball: { st: this.bb.st, a: this.bb.a, b: this.bb.b, inning: this.bb.inning, top: this.bb.top, outs: this.bb.outs, balls: this.bb.balls, strikes: this.bb.strikes, phase: this.bb.phase, batter: this.bb.batter, pitcher: this.bb.pitcher, runners: this.bb.runners.map((r) => [r.id, r.last]), msg: this.msgs.baseball },

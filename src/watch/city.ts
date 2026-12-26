@@ -5,7 +5,7 @@ import { BOAT_SHOP, TACKLE_SHOP } from './harbor';
 import { propertyType } from './catalog';
 import type { SportId } from '../sports/league';
 
-export type BuildingKind = 'stadium' | 'arena' | 'shop' | 'realty' | 'sports' | 'venue' | 'job' | 'store' | 'place' | 'apartments' | 'site' | 'motor' | 'transit';
+export type BuildingKind = 'stadium' | 'arena' | 'shop' | 'realty' | 'sports' | 'venue' | 'job' | 'store' | 'place' | 'apartments' | 'site' | 'motor' | 'transit' | 'park';
 export type Facing = 'n' | 's' | 'e' | 'w';
 
 export interface Building {
@@ -305,6 +305,7 @@ lay('central', 1, 236, [it('apt1', 'apartments', 'Parkview Apartments', 26, 16, 
 lay('central', -1, 240, [it('apt3', 'apartments', 'Central Court', 26, 16, 18, 0xb8a090, { units: 8 }), it('apt4', 'apartments', 'The Elms', 26, 16, 14, 0xc4b49a, { units: 8 })], 6);
 
 // ---- Stadium Drive: the stadium, the venues, the boxing gym and the sports centre
+lay('stadium', 1, 150, [it('riverpark', 'park', 'RIVERSIDE PARK', 16, 8, 4, 0x3a9a4a)], 6);
 lay('stadium', 1, 270, [it('stadium', 'stadium', 'GRAND PRIX STADIUM', 60, 34, 16, 0x9aa0aa)], 8);
 lay('stadium', -1, 60, [it('arena', 'arena', 'BOXING GYM', 32, 26, 13, 0x6b4a8a), it('pitch', 'venue', 'SOCCER STADIUM', 28, 28, 12, 0x2f6fb0, { sport: 'soccer' }), it('hoops', 'venue', 'HOOPS ARENA', 24, 22, 11, 0xb4552d, { sport: 'basketball' })], 8);
 lay('stadium', -1, 330, [it('ballpark', 'venue', 'BALLPARK', 28, 28, 12, 0x8a4b2b, { sport: 'baseball' }), it('gridiron', 'venue', 'GRIDIRON FIELD', 26, 28, 12, 0x2d5a3a, { sport: 'football' }), it('sports', 'sports', 'Sports Center', 20, 13, 6, 0x1f3f6b)], 8);

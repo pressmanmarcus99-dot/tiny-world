@@ -46,6 +46,13 @@ function addBuildingLocal(b: MeshBuilder, q: Building, w: number, d: number, cx:
     b.box(cx, q.y0 - 0.2, 7, 10, 0.5, 8, hex(0x3d424b));
     b.box(cx, q.y0 - 0.5, 6.5, 6.5, 0.4, 7, hex(0x15181c)); // the entrance
     for (let i = -2; i <= 2; i++) b.box(cx + i * 3.2, q.y0 - 0.2, 14.5, 1.4, 0.4, 1.4, i % 2 ? hex(0xffffff) : hex(0xe10600)); // flag blocks
+  } else if (q.kind === 'park') {
+    // A green gatehouse: stone pillars, a hanging sign and a flower bed so it reads as a park entrance, not a shop.
+    for (const sx of [-1, 1]) b.box(cx + sx * (w / 2 - 1), q.y0 - 0.4, 2.2, 1.6, 1.6, 4.4, hex(0x8a8f86));
+    b.box(cx, q.y0 - 0.4, 4.6, w - 1, 1.2, 1.0, hex(0xf4efe0));
+    b.box(cx, q.y0 - 0.5, 4.6, w - 3, 0.2, 0.6, hex(0x2c7a3c));
+    b.box(cx, q.y0 - 0.5, 0.35, w - 5, 1.0, 0.7, hex(0xd8527a));
+    for (let i = -2; i <= 2; i++) b.cone(cx + i * 2.6, cy, q.h, 1.5, 3.2, 8, hex(0x2f7a38));
   } else if (q.kind === 'arena') {
     for (let i = -3; i <= 3; i++) b.box(cx + i * (w / 7), q.y0 - 0.5, q.h / 2, 1.6, 1.6, q.h, hex(0xcfc6dd)); // columns
     b.box(cx, q.y0 - 0.5, q.h + 1.2, w - 2, 1.6, 1.6, hex(0xcfc6dd));

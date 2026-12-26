@@ -288,6 +288,9 @@ export class WorldClient {
   onArenaEvents: (ev: ArenaSnap['events']) => void = () => {};
   crowd: Person[] = [];
   crowdPlace = '';
+  /** The park: the latest authoritative snapshot (balls, bots, rosters, scores) and the events since the park client last looked. */
+  parkSnap: (Msg & { at: number }) | null = null;
+  parkEvents: Msg[] = [];
   tvShare: TvShare = { place: '', ch: '', watchers: 0 };
   onHomeInfo: (h: HomeInfoMsg) => void = () => {};
   onVisitErr: (e: string) => void = () => {};
@@ -537,6 +540,15 @@ export class WorldClient {
         this.inbox.push(m.msg as SmsMsg);
         this.onSms(m.msg as SmsMsg);
         break;
+      case 'pk':
+        if (this.place === 'park') this.parkSnap = { ...m, at: performance.now() };
+        break;
+      case 'pkEv':
+        if (this.place === 'park') {
+          this.parkEvents.push(m);
+          if (this.parkEvents.length > 200) this.parkEvents.splice(0, 100);
+        }
+        break;
       case 'crowd':
         if (m.place === this.place) {
           this.crowd = (m.people as Person[]) ?? [];
@@ -749,6 +761,8 @@ export class WorldClient {
     if (place === this.place) return;
     this.place = place;
     this.crowd = [];
+    this.parkSnap = null;
+    this.parkEvents = [];
     this.parked.clear();
     this.riding = null;
     this.dineTables = [];
@@ -887,6 +901,10 @@ export class WorldClient {
   }
   sendGift(to: string, shop: string, item: string, sell?: number, tok?: string, note?: string): void {
     this.send({ type: 'gift', to, shop, item, ...(sell ? { sell } : {}), ...(tok ? { tok } : {}), ...(note ? { note } : {}) });
+  }
+  /** A park action: team, leave, start, reset, act (throw, shoot, swing, steal). */
+  sendPark(m: Record<string, unknown>): void {
+    this.send({ type: 'pk', ...m });
   }
   sendCash(to: string, amt: number, tok: string, note?: string): void {
     this.send({ type: 'sendCash', to, amt, tok, ...(note ? { note } : {}) });
