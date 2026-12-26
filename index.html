@@ -506,6 +506,9 @@
       }
 
       /* Livescape cinematic startup */
+      #intro-video-wrap { position:absolute; inset:0; display:grid; place-items:center; background:#030306; opacity:0; transition:opacity 1.6s ease; }
+      #intro-video-wrap.active { opacity:1; }
+      #intro-video { display:block; width:100%; height:100%; object-fit:contain; background:#030306; }
       #title-screen {
         position: fixed; inset: 0; z-index: 1000; overflow: hidden;
         display: grid; place-items: center; background: #030306; opacity: 1;
@@ -535,7 +538,7 @@
       .title-loading-track { height: 3px; background: rgba(255,255,255,.3); overflow: hidden; border-radius: 9px; }
       #title-loading-fill { width: 0%; height: 100%; background: #fff0d7; box-shadow: 0 0 14px rgba(255,226,190,.8); transition: width .18s linear; }
       #title-loading-copy { margin-top: 12px; min-height: 16px; font-size: 10px; letter-spacing: .22em; color: rgba(255,255,255,.85); }
-      #start-game { margin-top: 28px; padding: 15px 38px; border: 1px solid rgba(255,255,255,.85); border-radius: 2px; background: rgba(17,20,30,.18); color: #fff; font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .3em; cursor: pointer; opacity: 0; transform: translateY(8px); transition: opacity .8s ease, transform .8s ease, background .2s ease, color .2s ease; }
+      #start-game { display:none; margin-top: 28px; padding: 15px 38px; border: 1px solid rgba(255,255,255,.85); border-radius: 2px; background: rgba(17,20,30,.18); color: #fff; font: inherit; font-size: 12px; font-weight: 700; letter-spacing: .3em; cursor: pointer; opacity: 0; transform: translateY(8px); transition: opacity .8s ease, transform .8s ease, background .2s ease, color .2s ease; }
       #start-game.ready { opacity: 1; transform: translateY(0); }
       #start-game:hover:not(:disabled) { background: rgba(255,255,255,.94); color: #171923; }
       #start-game:disabled { cursor: default; }
@@ -582,6 +585,7 @@
     <div id="title-screen" aria-label="Livescape title screen">
       <div id="intro-brand" class="title-card active"><div class="brand-name">PRESSMAN GAMES</div></div>
       <div id="intro-credit" class="title-card"><div class="credit-line">Made with the help of<br><strong>Claude and ChatGPT</strong></div></div>
+      <div id="intro-video-wrap" aria-label="Livescape opening video"><video id="intro-video" muted playsinline preload="auto" src="/livescape-intro-video.mp4"></video></div>
       <section id="title-menu" aria-label="Livescape">
         <div class="title-content">
           <div class="title-eyebrow">A WORLD OF YOUR OWN</div>
@@ -591,7 +595,6 @@
             <div class="title-loading-track"><div id="title-loading-fill"></div></div>
             <div id="title-loading-copy">Preparing your world…</div>
           </div>
-          <button id="start-game" type="button" disabled>START GAME</button>
         </div>
       </section>
       <audio id="livescape-title-audio" preload="auto" src="/livescape-title-song.mp3"></audio>
