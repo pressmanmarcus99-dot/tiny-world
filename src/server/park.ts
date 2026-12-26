@@ -218,7 +218,7 @@ export class ParkSim {
         if (sport && this.roster[sport].has(id) && typeof m.role === 'string') {
           const allowed: Record<Sport, string[]> = {
             football: ['QB','Center','RB','WR','LB','DB'],
-            baseball: ['Batter','Pitcher','Catcher','Infielder','Outfielder'],
+            baseball: ['Pitcher','Catcher','First Base','Second Base','Shortstop','Outfield'],
             basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center'],
           };
           if (allowed[sport].includes(m.role)) { this.roles[sport].set(id, m.role); this.say(`${this.person(id)?.name ?? 'Player'} assigned to ${m.role}.`, sport); }
@@ -271,7 +271,7 @@ export class ParkSim {
         const team: Team = i < 3 ? 'A' : 'B';
         const bot: Bot = { id, name: names[i], x: s === 'football' ? FOOT_MID.x + (team === 'A' ? -7 : 7) : s === 'baseball' ? BASES[i % 3].x : COURT_C.x, y: s === 'football' ? FOOT_MID.y + (i%3-1)*4 : s === 'baseball' ? BASES[i%3].y : COURT_C.y + (i%3-1)*3, yaw: team === 'A' ? 0 : Math.PI, home: { x: 0, y: 0 }, wait: 0, aim: 0 };
         bot.home = { x: bot.x, y: bot.y }; this.sportBots.push(bot); this.roster[s].set(id, team);
-        const defaults: Record<Sport, string[]> = { football: ['QB','Center','RB','WR','LB','DB'], baseball: ['Pitcher','Catcher','Infielder','Infielder','Outfielder','Outfielder'], basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center','Point Guard'] };
+        const defaults: Record<Sport, string[]> = { football: ['QB','Center','RB','WR','LB','DB'], baseball: ['Pitcher','Catcher','First Base','Second Base','Shortstop','Outfield'], basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center','Point Guard'] };
         this.roles[s].set(id, defaults[s][i]);
       }
     }
@@ -744,7 +744,7 @@ export class ParkSim {
     const bb = this.bb;
     const batTeam: Team = bb.top ? 'A' : 'B';
     const fld = this.idsOf(other(batTeam));
-    if (!fld.includes(bb.pitcher)) bb.pitcher = fld[0] ?? 0;
+    if (!fld.includes(bb.pitcher)) bb.pitcher = fld.find(id => this.roles.baseball.get(id) === 'Pitcher') ?? fld[0] ?? 0;
     const bat = this.idsOf(batTeam);
     if (bb.batter && !bat.includes(bb.batter) && !bb.runners.some((r) => r.id === bb.batter)) bb.batter = 0;
     if (!bb.batter && bb.phase === 'wait' && bat.length) this.bbNextBatter();
@@ -761,7 +761,7 @@ export class ParkSim {
     bb.phase = 'wait';
     bb.flight = 'none';
     const fld = this.idsOf(other(t));
-    if (!fld.includes(bb.pitcher)) bb.pitcher = fld[0] ?? 0;
+    if (!fld.includes(bb.pitcher)) bb.pitcher = fld.find(id => this.roles.baseball.get(id) === 'Pitcher') ?? fld[0] ?? 0;
     this.put(this.balls.baseball, MOUND.x, MOUND.y);
     const b = this.person(bb.batter);
     if (b) this.say(`${TEAM_NAME[t]} up: ${b.name} at bat. Pitcher: stand on the mound and throw. Batter: stand at the plate and swing (Space).`, 'baseball');
@@ -1094,9 +1094,14 @@ export class ParkSim {
           move(b,target.x,target.y,5.2);
         }else if(team===fielding){
           // Spread the fielders around the diamond; nearest fielder shades the predicted landing point.
-          const index=Math.abs(b.id)%6;
-          const spots=[{x:DIA.hx-10,y:DIA.hy+17},{x:DIA.hx+10,y:DIA.hy+17},{x:DIA.hx-18,y:DIA.hy+8},{x:DIA.hx+18,y:DIA.hy+8},{x:DIA.hx-8,y:DIA.hy+27},{x:DIA.hx+8,y:DIA.hy+27}];
-          const spot=spots[index];move(b,this.bb.phase==='live'&&!ball.h?target.x*.65+spot.x*.35:spot.x,this.bb.phase==='live'&&!ball.h?target.y*.65+spot.y*.35:spot.y,4.0);
+          const role=this.roles.baseball.get(b.id) ?? 'Outfield';
+          const spots:Record<string,{x:number;y:number}> = {
+            'Pitcher':MOUND,'Catcher':{x:DIA.hx,y:DIA.hy+2},
+            'First Base':BASES[0],'Second Base':{x:(BASES[1].x+BASES[2].x)/2,y:(BASES[1].y+BASES[2].y)/2},
+            'Shortstop':{x:DIA.hx-7,y:DIA.hy+13},'Outfield':{x:DIA.hx+(b.id%2?13:-13),y:DIA.hy+25}
+          };
+          const spot=spots[role]??spots.Outfield;
+          move(b,this.bb.phase==='live'&&!ball.h?target.x*.72+spot.x*.28:spot.x,this.bb.phase==='live'&&!ball.h?target.y*.72+spot.y*.28:spot.y,4.2);
         }else{
           move(b,b.home.x,b.home.y,2.8);
         }
