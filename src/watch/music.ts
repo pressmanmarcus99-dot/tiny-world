@@ -177,7 +177,7 @@ export class MusicSystem {
     if (n === undefined || !this.active) return false;
     if (!this.data.owned.includes(this.active)) return false;
     const condition = this.data.condition[this.active] ?? 100;
-    if (condition < 12) { this.wallet.add(-Math.min(20, this.wallet.money)); this.data.condition[this.active] = Math.max(0, condition - 1); this.save(); return true; }
+    if (condition < 12) { alert(`${this.active} needs a tune-up. Open I → My Instruments → Tune Up.`); return true; }
     if (condition < 100 && Math.random() < 0.0015 * (101-condition)) { this.data.condition[this.active] = Math.max(0, condition - 1); this.save(); }
     const octave = e.shiftKey ? 2 : 1;
     this.sound(this.active, n, octave);
