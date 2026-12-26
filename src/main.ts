@@ -29,13 +29,46 @@ function setupLivescapeTitle(): void {
   const music = document.getElementById('livescape-title-audio') as HTMLAudioElement | null;
   if (!brand || !credit || !menu || !fill || !copy || !button || !music) return;
 
+  let loadingDone = false;
+  let musicDone = false;
+  let needsGesture = false;
+  let gameStarted = false;
+
+  const updateButton = (): void => {
+    if (!loadingDone || gameStarted) return;
+    if (!musicDone) {
+      button.disabled = !needsGesture;
+      button.textContent = needsGesture ? 'PLAY SUNSET & MUSIC' : 'MUSIC PLAYING…';
+      return;
+    }
+    button.disabled = false;
+    button.textContent = 'START GAME';
+    button.classList.add('ready');
+  };
+
+  const finishMusic = (): void => {
+    musicDone = true;
+    needsGesture = false;
+    updateButton();
+  };
+
+  music.addEventListener('ended', finishMusic, { once: true });
+  music.addEventListener('error', finishMusic, { once: true });
+
   window.setTimeout(() => {
     brand.classList.remove('active');
     credit.classList.add('active');
   }, 2400);
+
   window.setTimeout(() => {
     credit.classList.remove('active');
     menu.classList.add('active');
+    // Start the soundtrack as the sunset appears. If autoplay is blocked,
+    // the player can tap the button once to begin the soundtrack.
+    void music.play().catch(() => {
+      needsGesture = true;
+      updateButton();
+    });
   }, 5000);
 
   const messages = [
@@ -51,20 +84,30 @@ function setupLivescapeTitle(): void {
       if (progress >= 100) {
         window.clearInterval(timer);
         copy.textContent = 'Your story is ready.';
-        button.disabled = false;
-        button.classList.add('ready');
+        loadingDone = true;
+        updateButton();
       }
     }, 115);
   }, 5000);
 
   button.addEventListener('click', () => {
-    if (button.disabled) return;
+    if (gameStarted || button.disabled) return;
+
+    if (!musicDone && needsGesture) {
+      // This click is only to satisfy the browser's audio autoplay policy.
+      needsGesture = false;
+      button.disabled = true;
+      button.textContent = 'MUSIC PLAYING…';
+      void music.play().catch(() => finishMusic());
+      return;
+    }
+
+    if (!musicDone || !loadingDone) return;
+    gameStarted = true;
     button.disabled = true;
-    // Browsers allow audio playback because this is a direct player gesture.
-    void music.play().catch((err) => console.warn('Livescape title music could not start:', err));
     root.classList.add('leaving');
     window.setTimeout(() => root.remove(), 1700);
-  }, { once: true });
+  });
 }
 
 function boot(): void {
