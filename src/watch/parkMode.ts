@@ -400,7 +400,7 @@ export class ParkClient {
     this.roleSport = sport;
     const choices: Record<Sport, string[]> = {
       football: ['QB','Center','RB','WR','LB','DB'],
-      baseball: ['Batter','Pitcher','Catcher','Infielder','Outfielder'],
+      baseball: ['Pitcher','Catcher','First Base','Second Base','Shortstop','Outfield'],
       basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center'],
     };
     const current = new Map<number,string>((this.snap?.roles?.[sport] ?? []) as Array<[number,string]>);
