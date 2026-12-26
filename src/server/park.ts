@@ -1066,7 +1066,7 @@ export class ParkSim {
           else{const lane=(Math.abs(b.id)%3)-1;move(b,f.los.x+(off?-dir*.3:dir*1.8),f.los.y+lane*(role==='WR'?8:4));}
         }else if(ball.h===b.id){
           if(f.live&&role==='QB'){
-            const rec=[...this.roster.football].filter(([id,t])=>t===team&&id!==b.id&&['WR','RB'].includes(this.roles.football.get(id)??'')).map(([id])=>this.person(id)).filter((p):p is ParkPerson=>!!p).sort((x,y)=>Math.hypot(x.x-b.x,x.y-b.y)-Math.hypot(y.x-b.x,y.y-b.y))[0];
+            const rec=[...this.roster.football].filter(([id,t])=>t===team&&id!==b.id&&['WR','RB','DB'].includes(this.roles.football.get(id)??'')).map(([id])=>this.person(id)).filter((p):p is ParkPerson=>!!p).sort((x,y)=>Math.hypot(x.x-b.x,x.y-b.y)-Math.hypot(y.x-b.x,y.y-b.y))[0];
             if(rec&&this.cool('botpass'+b.id,1.7))this.act(b.id,b,{a:'act',power:.68,tx:rec.x+dir*3,ty:rec.y});
             else move(b,team==='A'?FOOT.goalRed-1:FOOT.goalBlue+1,b.y,4.8);
           }else if(f.live)move(b,team==='A'?FOOT.goalRed-1:FOOT.goalBlue+1,b.y,5);
