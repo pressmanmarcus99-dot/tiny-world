@@ -22,44 +22,72 @@ function setupLivescapeTitle(): void {
   }
   const brand = document.getElementById('intro-brand');
   const credit = document.getElementById('intro-credit');
+  const videoWrap = document.getElementById('intro-video-wrap');
+  const video = document.getElementById('intro-video') as HTMLVideoElement | null;
   const menu = document.getElementById('title-menu');
   const fill = document.getElementById('title-loading-fill') as HTMLElement | null;
   const copy = document.getElementById('title-loading-copy');
-  const button = document.getElementById('start-game') as HTMLButtonElement | null;
   const music = document.getElementById('livescape-title-audio') as HTMLAudioElement | null;
-  if (!brand || !credit || !menu || !fill || !copy || !button || !music) return;
+  if (!brand || !credit || !videoWrap || !video || !menu || !fill || !copy || !music) return;
 
   let loadingDone = false;
   let musicDone = false;
-  let needsGesture = false;
+  let sunsetShown = false;
   let gameStarted = false;
+  let musicAttempted = false;
+  let gestureHooksAdded = false;
   let fallbackTimer = 0;
+  let autoStartTimer = 0;
 
-  const updateButton = (): void => {
-    if (gameStarted) return;
-    // Keep the control visible throughout the sunset, including while audio plays.
-    button.classList.add('ready');
-    if (!loadingDone) {
-      button.disabled = true;
-      button.textContent = 'GETTING READY…';
-      return;
-    }
-    button.disabled = false;
-    if (musicDone) {
-      button.textContent = 'START GAME';
-    } else if (needsGesture) {
-      button.textContent = 'PLAY SUNSET & MUSIC';
-    } else {
-      button.textContent = 'SKIP TO GAME';
-    }
+  const startGame = (): void => {
+    if (gameStarted || !loadingDone || !musicDone || !sunsetShown) return;
+    gameStarted = true;
+    root.classList.add('leaving');
+    window.setTimeout(() => root.remove(), 1700);
+  };
+
+  const maybeStartGame = (): void => {
+    if (!loadingDone || !musicDone || !sunsetShown || gameStarted || autoStartTimer) return;
+    // Let the sunset breathe for a moment after the soundtrack ends.
+    autoStartTimer = window.setTimeout(startGame, 4200);
+  };
+
+  const showSunset = (): void => {
+    if (sunsetShown) return;
+    sunsetShown = true;
+    videoWrap.classList.remove('active');
+    menu.classList.add('active');
+    maybeStartGame();
   };
 
   const finishMusic = (): void => {
     if (musicDone) return;
     musicDone = true;
-    needsGesture = false;
     if (fallbackTimer) window.clearTimeout(fallbackTimer);
-    updateButton();
+    showSunset();
+    maybeStartGame();
+  };
+
+  const startFallback = (): void => {
+    if (Number.isFinite(music.duration) && music.duration > 0) {
+      if (fallbackTimer) window.clearTimeout(fallbackTimer);
+      fallbackTimer = window.setTimeout(finishMusic, music.duration * 1000 + 2000);
+    }
+  };
+
+  const resumeMusic = (): void => {
+    if (musicDone || musicAttempted) return;
+    musicAttempted = true;
+    void music.play().then(() => {
+      startFallback();
+    }).catch(() => {
+      musicAttempted = false;
+      if (!gestureHooksAdded) {
+        gestureHooksAdded = true;
+        document.addEventListener('pointerdown', resumeMusic, { once: true });
+        document.addEventListener('keydown', resumeMusic, { once: true });
+      }
+    });
   };
 
   music.addEventListener('ended', finishMusic, { once: true });
@@ -76,23 +104,10 @@ function setupLivescapeTitle(): void {
 
   window.setTimeout(() => {
     credit.classList.remove('active');
-    menu.classList.add('active');
-    updateButton();
-    // If metadata loads, use the real track length as a backup for a missed ended event.
-    const startFallback = (): void => {
-      if (Number.isFinite(music.duration) && music.duration > 0) {
-        fallbackTimer = window.setTimeout(finishMusic, music.duration * 1000 + 2500);
-      }
-    };
-    music.addEventListener('loadedmetadata', startFallback, { once: true });
-    void music.play().then(() => {
-      needsGesture = false;
-      updateButton();
-      startFallback();
-    }).catch(() => {
-      needsGesture = true;
-      updateButton();
-    });
+    videoWrap.classList.add('active');
+    video.currentTime = 0;
+    void video.play().catch(() => {});
+    resumeMusic();
   }, 5000);
 
   const messages = [
@@ -109,33 +124,10 @@ function setupLivescapeTitle(): void {
         window.clearInterval(timer);
         copy.textContent = 'Your story is ready.';
         loadingDone = true;
-        updateButton();
+        maybeStartGame();
       }
     }, 115);
   }, 5000);
-
-  button.addEventListener('click', () => {
-    if (gameStarted || button.disabled || !loadingDone) return;
-    if (!musicDone && needsGesture) {
-      // The first click satisfies browser autoplay restrictions.
-      needsGesture = false;
-      button.textContent = 'SKIP TO GAME';
-      void music.play().then(() => {
-        updateButton();
-        if (Number.isFinite(music.duration) && music.duration > 0) {
-          fallbackTimer = window.setTimeout(finishMusic, music.duration * 1000 + 2500);
-        }
-      }).catch(finishMusic);
-      return;
-    }
-    // A visible skip path prevents a failed or stalled media element trapping the player.
-    if (!musicDone) finishMusic();
-    if (!musicDone) return;
-    gameStarted = true;
-    button.disabled = true;
-    root.classList.add('leaving');
-    window.setTimeout(() => root.remove(), 1700);
-  });
 }
 
 function boot(): void {
