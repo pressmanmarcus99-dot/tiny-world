@@ -44,13 +44,6 @@ const SONGS: Sheet[] = [
 ];
 const FREQ = [261.63, 293.66, 329.63, 349.23, 392, 440, 493.88, 523.25, 587.33];
 const KEY_NOTE: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4, Digit6: 5, Digit7: 6, Digit8: 7, Digit9: 8 };
-const starter: Sheet = { id: 'ode-joy', title: 'Ode to Joy (public domain)', bpm: 112, giftable: true, parts: {
-  Trumpet: [3,3,4,5,5,4,3,2,1,1,2,3,3,2,2],
-  Trombone: [0,0,1,2,2,1,0,0,1,1,2,0,0,0],
-  Flute: [7,7,8,8,7,6,5,5,6,7,7,6,6],
-  Guitar: [0,4,7,4,0,4,7,4,2,5,9,5,2,5,9,5],
-  Drums: [0,4,0,4,0,4,0,4,0,4,0,4,0,4,0,4],
-} };
 const emptySave = (): MusicSave => ({ owned: [], condition: { Drums: 100, Guitar: 100, Trumpet: 100, Trombone: 100, Flute: 100 }, stand: false, sheets: [] });
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', value = ''): HTMLElementTagNameMap[K] => {
   const n = document.createElement(tag); if (cls) n.className = cls; if (value) n.textContent = value; return n;
