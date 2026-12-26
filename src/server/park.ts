@@ -218,7 +218,7 @@ export class ParkSim {
         if (sport && this.roster[sport].has(id) && typeof m.role === 'string') {
           const allowed: Record<Sport, string[]> = {
             football: ['QB','Center','WR','QB','Center','DB'],
-            baseball: ['Batter','Pitcher','Infielder','Batter','Pitcher','Outfielder'],
+            baseball: ['Batter','Pitcher','Catcher','First Base','Second Base','Shortstop','Outfield'],
             basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center'],
           };
           if (allowed[sport].includes(m.role)) { this.roles[sport].set(id, m.role); this.say(`${this.person(id)?.name ?? 'Player'} assigned to ${m.role}.`, sport); }
@@ -271,7 +271,7 @@ export class ParkSim {
         const team: Team = i < 3 ? 'A' : 'B';
         const bot: Bot = { id, name: names[i], x: s === 'football' ? FOOT_MID.x + (team === 'A' ? -7 : 7) : s === 'baseball' ? BASES[i % 3].x : COURT_C.x, y: s === 'football' ? FOOT_MID.y + (i%3-1)*4 : s === 'baseball' ? BASES[i%3].y : COURT_C.y + (i%3-1)*3, yaw: team === 'A' ? 0 : Math.PI, home: { x: 0, y: 0 }, wait: 0, aim: 0 };
         bot.home = { x: bot.x, y: bot.y }; this.sportBots.push(bot); this.roster[s].set(id, team);
-        const defaults: Record<Sport, string[]> = { football: ['QB','Center','WR','QB','Center','DB'], baseball: ['Batter','Pitcher','Infielder','Batter','Pitcher','Outfielder'], basket: ['Point Guard','Center','Shooting Guard','Point Guard','Center','Small Forward'] };
+        const defaults: Record<Sport, string[]> = { football: ['QB','Center','WR','QB','Center','DB'], baseball: ['Pitcher','Catcher','First Base','Pitcher','Second Base','Outfield'], basket: ['Point Guard','Center','Shooting Guard','Point Guard','Center','Small Forward'] };
         this.roles[s].set(id, defaults[s][i]);
       }
     }
@@ -736,7 +736,7 @@ export class ParkSim {
 
   // ------------------------------------------------------------------ baseball
   private idsOf(t: Team): number[] {
-    const rank: Record<string, number> = { Batter: 0, Catcher: 1, Infielder: 2, Outfielder: 3, Pitcher: 4 };
+    const rank: Record<string, number> = { Batter: 0, Catcher: 1, 'First Base': 2, 'Second Base': 3, Shortstop: 4, Outfield: 5, Pitcher: 6 };
     return [...this.roster.baseball].filter(([, x]) => x === t).map(([id], index) => ({ id, index, rank: rank[this.roles.baseball.get(id) ?? ''] ?? 2 }))
       .sort((a, b) => a.rank - b.rank || a.index - b.index).map((v) => v.id);
   }
@@ -1079,9 +1079,9 @@ export class ParkSim {
         else if(this.bb.pitcher===b.id&&this.bb.phase==='wait'){move(b,MOUND.x,MOUND.y,4.8);if(ball.h===b.id&&this.cool('botpitch'+b.id,1.2))this.pitch(b.id,ball,{x:b.x,y:b.y,z:1.5},.58);}
         else if(this.bb.runners.some(r=>r.id===b.id)){const r=this.bb.runners.find(r=>r.id===b.id)!,base=BASES[Math.min(3,r.last)];move(b,base.x,base.y,5.2);}
         else if(team===fielding){
-          if(this.bb.phase==='live'&&ball.h===b.id){const r=this.bb.runners.filter(r=>r.forced).sort((x,y)=>y.last-x.last)[0]??this.bb.runners[0],base=r?BASES[Math.min(3,r.last)]:MOUND;move(b,base.x,base.y,5);if(Math.hypot(b.x-base.x,b.y-base.y)<1.5&&this.cool('botfieldthrow'+b.id,1.1))this.act(b.id,b,{a:'act',power:.62,tx:base.x,ty:base.y});}
+          if(this.bb.phase==='live'&&ball.h===b.id){const r=this.bb.runners.filter(r=>r.forced).sort((x,y)=>y.last-x.last)[0]??this.bb.runners[0],base=r?BASES[Math.min(3,r.last)]:MOUND;if(this.cool('botfieldthrow'+b.id,1.1))this.act(b.id,b,{a:'act',power:.62,tx:base.x,ty:base.y});}
           else{const fs=[...this.roster.baseball].filter(([,t])=>t===team).map(([id])=>this.person(id)).filter((p):p is ParkPerson=>!!p),chaser=fs.slice().sort((x,y)=>Math.hypot(x.x-aim.x,x.y-aim.y)-Math.hypot(y.x-aim.x,y.y-aim.y))[0];
-            const spots:Record<string,{x:number;y:number}>={Pitcher:MOUND,Catcher:{x:DIA.hx,y:DIA.hy-3},Infielder:BASES[1],Outfielder:{x:DIA.hx+(Math.abs(b.id)%2?17:-17),y:DIA.hy+25}},spot=spots[role]??spots.Infielder;
+            const spots:Record<string,{x:number;y:number}>={Pitcher:MOUND,Catcher:{x:DIA.hx,y:DIA.hy-3},'First Base':BASES[0],'Second Base':{x:(BASES[1].x+BASES[2].x)/2,y:(BASES[1].y+BASES[2].y)/2},Shortstop:{x:DIA.hx-7,y:DIA.hy+13},Outfield:{x:DIA.hx+(Math.abs(b.id)%2?17:-17),y:DIA.hy+25}},spot=spots[role]??spots['First Base'];
             if(this.bb.phase==='live'&&!ball.h&&chaser?.id===b.id)move(b,aim.x,aim.y,5.5);else move(b,spot.x,spot.y,3.8);}
         }else move(b,b.home.x,b.home.y,2.8);
       }
