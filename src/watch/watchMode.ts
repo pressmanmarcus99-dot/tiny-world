@@ -4,6 +4,7 @@ import { mat4Identity, mat4Multiply, mat4RotationX, mat4RotationY, mat4RotationZ
 import type { GpuMesh } from '../engine/renderer';
 import type { Game } from '../game/game';
 import { WatchUi, type TvViewModel } from '../ui/watchUi';
+import { TownMap } from '../ui/townMap';
 import type { ChannelView, WorldClient } from '../net/worldClient';
 import type { Racer } from '../game/race';
 import { buildCrewMember } from '../world/pitCrew';
@@ -105,6 +106,7 @@ export class WatchMode {
   readonly world: WorldClient;
   private shownFor = '';
   readonly walker = new Walker();
+  readonly townMap = new TownMap();
   /** The clothing store: the look you are trying on (null when not shopping) and the page you are on. */
   private fit: Look | null = null;
   private fitTab: Slot | 'skin' = 'shoes';
@@ -3581,6 +3583,7 @@ export class WatchMode {
   }
 
   render(dt: number): void {
+    this.townMap.setVisible(this.state === 'town');
     const g = this.game;
     if (this.state === 'town' || this.state === 'away') this.applyDaylight(this.state === 'away' ? (this.scape?.kind === 'shop' ? 0.55 : this.scape?.kind === 'city' ? 0 : 0.32) : 0);
     else if (g.daylight) {
@@ -3617,6 +3620,7 @@ export class WatchMode {
 
   private renderTown(): void {
     const g = this.game;
+    this.townMap.update(this.walker.x, this.walker.y, this.walker.yaw);
     const r = g.renderer;
     const m = this.townMeshes();
     const { x, y, yaw } = this.walker;
