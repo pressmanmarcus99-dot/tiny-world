@@ -202,9 +202,9 @@ export class MusicSystem {
   }
   private async loadInstrumentSample(instrument: Instrument): Promise<AudioBuffer | null> {
     const paths: Partial<Record<Instrument, string>> = {
-      Trumpet: '/music-samples/trumpet.mp3',
-      Flute: '/music-samples/flute.mp3',
-      Trombone: '/music-samples/trombone.mp3',
+      Trumpet: '/music-samples/trumpet-bank.ogg',
+      Flute: '/music-samples/flute-bank.ogg',
+      Trombone: '/music-samples/trombone-bank.ogg',
     };
     const path = paths[instrument];
     if (!path || !this.audio) return null;
@@ -233,13 +233,13 @@ export class MusicSystem {
           if (!buffer || !this.audio) return;
           const source = this.audio.createBufferSource();
           const gain = this.audio.createGain();
-          const segment = buffer.duration / 9;
           const index = Math.max(0, Math.min(8, note % 9));
-          const offset = segment * index;
-          const duration = Math.max(0.08, Math.min(segment, instrument === 'Trombone' ? 0.42 : 0.34));
-          const semitoneRatio = Math.pow(2, (note - 4) / 12) * octave;
+          // Each key uses its own real note, cut from the user's recording.
+          // The bank has 420 ms samples separated by 60 ms of silence.
+          const offset = index * 0.48;
+          const duration = 0.42;
           source.buffer = buffer;
-          source.playbackRate.value = semitoneRatio;
+          source.playbackRate.value = octave;
           gain.gain.setValueAtTime(0.0001, this.audio.currentTime);
           gain.gain.exponentialRampToValueAtTime(0.85, this.audio.currentTime + 0.012);
           gain.gain.exponentialRampToValueAtTime(0.0001, this.audio.currentTime + duration);
