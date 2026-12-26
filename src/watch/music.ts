@@ -249,15 +249,49 @@ export class MusicSystem {
         });
         return;
       }
-      const osc = ctx.createOscillator(), gain = ctx.createGain(), filter = ctx.createBiquadFilter();
-      osc.type = instrument === 'Guitar' ? 'triangle' : 'square';
-      filter.type = 'lowpass'; filter.frequency.value = instrument === 'Guitar' ? 2200 : 900;
-      gain.gain.setValueAtTime(0.0001, t);
-      gain.gain.exponentialRampToValueAtTime(instrument === 'Drums' ? 0.16 : 0.09, t + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t + (instrument === 'Guitar' ? 0.45 : 0.12));
-      osc.frequency.setValueAtTime(instrument === 'Drums' ? 70 : f, t);
-      osc.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
-      osc.start(t); osc.stop(t + 0.5);
+      if (instrument === 'Drums') {
+        const hit = note % 3;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, t);
+        gain.gain.exponentialRampToValueAtTime(hit === 0 ? 0.48 : 0.22, t + 0.004);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t + (hit === 0 ? 0.24 : hit === 1 ? 0.19 : 0.075));
+        if (hit === 0) {
+          const kick = ctx.createOscillator();
+          kick.type = 'sine';
+          kick.frequency.setValueAtTime(145, t);
+          kick.frequency.exponentialRampToValueAtTime(42, t + 0.18);
+          kick.connect(gain); gain.connect(ctx.destination);
+          kick.start(t); kick.stop(t + 0.25);
+        } else {
+          const length = Math.ceil(ctx.sampleRate * 0.22);
+          const noise = ctx.createBuffer(1, length, ctx.sampleRate);
+          const data = noise.getChannelData(0);
+          for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+          const source = ctx.createBufferSource(), filter = ctx.createBiquadFilter();
+          source.buffer = noise;
+          filter.type = hit === 1 ? 'bandpass' : 'highpass';
+          filter.frequency.value = hit === 1 ? 1900 : 7800;
+          filter.Q.value = hit === 1 ? 0.8 : 0.6;
+          source.connect(filter); filter.connect(gain); gain.connect(ctx.destination);
+          source.start(t); source.stop(t + (hit === 1 ? 0.2 : 0.08));
+        }
+        return;
+      }
+      // Guitar: a short broadband pick transient excites a resonant string-like filter.
+      const length = Math.ceil(ctx.sampleRate * 0.32);
+      const noise = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = noise.getChannelData(0);
+      for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+      const pick = ctx.createBufferSource(), stringFilter = ctx.createBiquadFilter(), guitarGain = ctx.createGain();
+      pick.buffer = noise;
+      stringFilter.type = 'bandpass';
+      stringFilter.frequency.value = f;
+      stringFilter.Q.value = 7;
+      guitarGain.gain.setValueAtTime(0.0001, t);
+      guitarGain.gain.exponentialRampToValueAtTime(0.32, t + 0.003);
+      guitarGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+      pick.connect(stringFilter); stringFilter.connect(guitarGain); guitarGain.connect(ctx.destination);
+      pick.start(t); pick.stop(t + 0.32);
     } catch {}
   }
 }
