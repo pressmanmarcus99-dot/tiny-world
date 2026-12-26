@@ -12,6 +12,7 @@ export class TownMap {
   private yaw = 0;
   private visible = false;
   private expanded = false;
+  private minimapEnabled = true;
   private ownedBuildingIds: string[] = [];
 
   constructor() {
@@ -23,7 +24,8 @@ export class TownMap {
         #harborview-minimap-wrap { position:absolute; right:18px; top:18px; width:224px; padding:8px; border:1px solid rgba(255,255,255,.38); border-radius:10px; background:rgba(8,13,20,.82); box-shadow:0 8px 30px #0008; pointer-events:auto; }
         #harborview-minimap { display:block; width:100%; height:164px; border-radius:5px; }
         #harborview-map-head { display:flex; justify-content:space-between; align-items:center; padding:0 2px 6px; font-size:10px; font-weight:800; letter-spacing:.18em; color:#f6d18b; }
-        #harborview-map-open { border:1px solid #ffffff55; border-radius:4px; padding:5px 8px; background:#ffffff12; color:#fff; font:inherit; font-size:9px; letter-spacing:.12em; cursor:pointer; }
+        #harborview-map-open, #harborview-map-hide { border:1px solid #ffffff55; border-radius:4px; padding:5px 8px; background:#ffffff12; color:#fff; font:inherit; font-size:9px; letter-spacing:.12em; cursor:pointer; }
+        #harborview-map-actions { display:flex; gap:5px; align-items:center; }
         #harborview-map-hint { padding:6px 2px 0; color:#ffffffa8; font-size:9px; letter-spacing:.08em; }
         #harborview-full-map { position:absolute; inset:0; display:none; align-items:center; justify-content:center; background:rgba(3,7,12,.94); pointer-events:auto; padding:24px; box-sizing:border-box; }
         #harborview-full-map.open { display:flex; }
@@ -38,7 +40,7 @@ export class TownMap {
         @media(max-width:600px) { #harborview-minimap-wrap { width:154px; right:8px; top:8px; padding:5px; } #harborview-minimap { height:112px; } #harborview-map-hint { display:none; } }
       </style>
       <div id="harborview-minimap-wrap">
-        <div id="harborview-map-head"><span>HARBORVIEW</span><button id="harborview-map-open" type="button">FULL MAP · N</button></div>
+        <div id="harborview-map-head"><span>HARBORVIEW</span><div id="harborview-map-actions"><button id="harborview-map-open" type="button">FULL MAP · N</button><button id="harborview-map-hide" type="button">HIDE · M</button></div></div>
         <canvas id="harborview-minimap" width="448" height="328"></canvas>
         <div id="harborview-map-hint">N OR CLICK TO OPEN CITY MAP</div>
       </div>
@@ -59,9 +61,13 @@ export class TownMap {
     this.fullCanvas.addEventListener('pointermove', (event) => this.showHoverLabel(event));
     this.fullCanvas.addEventListener('pointerleave', () => { this.tooltip.style.display = 'none'; });
     this.root.querySelector('#harborview-map-open')?.addEventListener('click', () => this.toggleFull());
+    this.root.querySelector('#harborview-map-hide')?.addEventListener('click', () => this.toggleMinimap(false));
     this.root.querySelector('#harborview-map-close')?.addEventListener('click', () => this.toggleFull(false));
     window.addEventListener('keydown', (event) => {
-      if (event.key.toLowerCase() === 'n' && !this.isTypingTarget(event.target)) {
+      if (event.key.toLowerCase() === 'm' && !this.isTypingTarget(event.target)) {
+        event.preventDefault();
+        this.toggleMinimap();
+      } else if (event.key.toLowerCase() === 'n' && !this.isTypingTarget(event.target)) {
         event.preventDefault();
         if (this.visible) this.toggleFull();
       } else if (event.key === 'Escape' && this.expanded) this.toggleFull(false);
@@ -75,8 +81,14 @@ export class TownMap {
 
   setVisible(visible: boolean): void {
     this.visible = visible;
-    this.root.style.display = visible ? 'block' : 'none';
+    this.root.style.display = visible && this.minimapEnabled ? 'block' : 'none';
     if (!visible && this.expanded) this.toggleFull(false);
+  }
+
+  private toggleMinimap(force?: boolean): void {
+    this.minimapEnabled = force ?? !this.minimapEnabled;
+    this.root.style.display = this.visible && this.minimapEnabled ? 'block' : 'none';
+    if (!this.minimapEnabled && this.expanded) this.toggleFull(false);
   }
 
   update(x: number, y: number, yaw: number, ownedBuildingIds: string[] = []): void {
