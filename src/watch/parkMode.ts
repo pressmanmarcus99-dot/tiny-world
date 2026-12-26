@@ -157,8 +157,15 @@ export class ParkClient {
     return r.find((x) => x[0] === this.me)?.[1] ?? null;
   }
   mySport(): Sport | null {
-    for (const s of SPORTS) if (this.myTeam(s)) return s;
-    return null;
+    const joined = SPORTS.filter((s) => this.myTeam(s));
+    if (this.panelSport && joined.includes(this.panelSport)) return this.panelSport;
+    const p = this.ctx.walker;
+    const centers: Record<Sport, { x: number; y: number }> = {
+      football: FOOT_MID,
+      baseball: { x: DIA.hx, y: DIA.hy + 12 },
+      basket: { x: (HOOPS.A.x + HOOPS.B.x) / 2, y: (HOOPS.A.y + HOOPS.B.y) / 2 },
+    };
+    return joined.sort((a, b) => Math.hypot(p.x - centers[a].x, p.y - centers[a].y) - Math.hypot(p.x - centers[b].x, p.y - centers[b].y))[0] ?? null;
   }
 
   // ------------------------------------------------------------------ keys
