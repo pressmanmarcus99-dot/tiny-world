@@ -160,13 +160,19 @@ export class MusicSystem {
     this.showScore(sheet.title, part, sheet.bpm);
   }
   private showScore(title: string, notes: number[], bpm: number): void {
-    const bar = el('div'); bar.style.cssText = 'position:fixed;left:8%;right:8%;bottom:8%;z-index:10030;background:#f8f8f3;color:#17202a;padding:16px;border:2px solid #17202a;border-radius:8px;font:20px Georgia';
-    const head = el('div', '', title + ' · ' + this.active + ' · Play when the moving line reaches each note'); const line = el('div'); line.style.cssText = 'display:flex;gap:14px;align-items:center;overflow:hidden;white-space:nowrap;border-bottom:2px solid #333;padding:16px 0';
-    const labels = notes.map((n,i) => { const s=el('span','',String(n+1)); s.style.cssText='display:inline-block;width:28px;text-align:center;font-weight:bold'; return s; });
-    line.append(...labels); bar.append(head,line,el('small','','Use 1–9 in time. Shift+number plays one octave higher.'));
-    document.body.append(bar);
-    let i=0; const step=60000/bpm;
-    const timer=window.setInterval(()=>{ if(i>=labels.length){window.clearInterval(timer);bar.remove();return;} labels[i].style.color='#e11d48'; labels[i].style.transform='scale(1.5)'; i++; },step);
+    const bar = el('div'); bar.style.cssText = 'position:fixed;left:5%;right:5%;bottom:5%;z-index:10030;background:#fffdf5;color:#17202a;padding:16px 20px;border:2px solid #17202a;border-radius:10px;font:16px Georgia;box-shadow:0 12px 40px #0008';
+    const head = el('div', '', title + ' · ' + this.active + ' · Sheet music'); head.style.cssText='font-weight:bold;margin-bottom:10px';
+    const staff = document.createElementNS('http://www.w3.org/2000/svg','svg'); staff.setAttribute('viewBox',`0 0 ${Math.max(760, notes.length*42+40)} 150`); staff.setAttribute('width','100%'); staff.setAttribute('height','150'); staff.style.display='block';
+    const ns='http://www.w3.org/2000/svg'; const make=(tag:string,attrs:Record<string,string>)=>{const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n;};
+    for(let j=0;j<5;j++) staff.append(make('line',{x1:'18',x2:String(Math.max(740,notes.length*42+20)),y1:String(42+j*12),y2:String(42+j*12),stroke:'#202020','stroke-width':'1.4'}));
+    staff.append(make('text',{x:'20',y:'98','font-size':'58','font-family':'serif',fill:'#111'})).textContent='𝄞';
+    const heads:SVGElement[]=[];
+    notes.forEach((n,i)=>{const x=76+i*42,y=90-(n%9)*6;const stem=make('line',{x1:String(x+7),x2:String(x+7),y1:String(y),y2:String(y-34),stroke:'#111','stroke-width':'1.7'});const note=make('ellipse',{cx:String(x),cy:String(y),rx:'7',ry:'5',fill:'#111',transform:`rotate(-18 ${x} ${y})`});staff.append(stem,note);heads.push(note);});
+    const playhead=make('line',{x1:'76',x2:'76',y1:'30',y2:'112',stroke:'#e11d48','stroke-width':'2'});staff.append(playhead);
+    const hint=el('small','','Use 1–9 in time. Shift+number plays one octave higher.');hint.style.cssText='display:block;margin-top:6px;color:#475569';
+    bar.append(head,staff,hint);document.body.append(bar);
+    let i=0;const step=60000/bpm;
+    const timer=window.setInterval(()=>{if(i>=heads.length){window.clearInterval(timer);bar.remove();return;}const x=76+i*42;playhead.setAttribute('x1',String(x));playhead.setAttribute('x2',String(x));heads[i].setAttribute('fill','#e11d48');i++;},step);
     this.nextNote=performance.now();
   }
   handleKey(e: KeyboardEvent): boolean {
