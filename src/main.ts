@@ -12,6 +12,61 @@ declare global {
   }
 }
 
+
+/** The opening sequence is a presentation overlay; the town is initialized underneath it. */
+function setupLivescapeTitle(): void {
+  const root = document.getElementById('title-screen');
+  if (!root || new URLSearchParams(location.search).has('autostart')) {
+    root?.remove();
+    return;
+  }
+  const brand = document.getElementById('intro-brand');
+  const credit = document.getElementById('intro-credit');
+  const menu = document.getElementById('title-menu');
+  const fill = document.getElementById('title-loading-fill') as HTMLElement | null;
+  const copy = document.getElementById('title-loading-copy');
+  const button = document.getElementById('start-game') as HTMLButtonElement | null;
+  const music = document.getElementById('livescape-title-audio') as HTMLAudioElement | null;
+  if (!brand || !credit || !menu || !fill || !copy || !button || !music) return;
+
+  window.setTimeout(() => {
+    brand.classList.remove('active');
+    credit.classList.add('active');
+  }, 2400);
+  window.setTimeout(() => {
+    credit.classList.remove('active');
+    menu.classList.add('active');
+  }, 5000);
+
+  const messages = [
+    'Building your world…', 'Waking up Harborview…', 'Setting the scene…',
+    'Getting everything ready…', 'Almost ready…',
+  ];
+  window.setTimeout(() => {
+    let progress = 0;
+    const timer = window.setInterval(() => {
+      progress = Math.min(100, progress + 2);
+      fill.style.width = `${progress}%`;
+      copy.textContent = messages[Math.min(messages.length - 1, Math.floor(progress / 22))];
+      if (progress >= 100) {
+        window.clearInterval(timer);
+        copy.textContent = 'Your story is ready.';
+        button.disabled = false;
+        button.classList.add('ready');
+      }
+    }, 115);
+  }, 5000);
+
+  button.addEventListener('click', () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    // Browsers allow audio playback because this is a direct player gesture.
+    void music.play().catch((err) => console.warn('Livescape title music could not start:', err));
+    root.classList.add('leaving');
+    window.setTimeout(() => root.remove(), 1700);
+  }, { once: true });
+}
+
 function boot(): void {
   const canvas = document.getElementById('game') as HTMLCanvasElement | null;
   if (!canvas) throw new Error('Missing #game canvas');
@@ -30,4 +85,5 @@ function boot(): void {
   }
 }
 
+setupLivescapeTitle();
 boot();

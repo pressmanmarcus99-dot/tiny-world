@@ -23,6 +23,8 @@ const TYPES = {
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
   '.mp4': 'video/mp4',
+  '.mp3': 'audio/mpeg',
+  '.webp': 'image/webp',
 };
 
 async function bundle() {
