@@ -70,6 +70,7 @@ export class ParkClient {
   private charge: { t: number; held: BallKind } | null = null;
   private fireCool = 0;
   private panelSport: Sport | null = null;
+  private roleSport: Sport | null = null;
   private panelKey = '';
   private hudKey = '';
   private msgs: Record<Sport, string> = { football: '', baseball: '', basket: '' };
@@ -176,6 +177,11 @@ export class ParkClient {
       const h = this.holding();
       if (h) this.fire(h, 0.45, true);
       else this.noBall();
+      return true;
+    }
+    if (code === 'KeyR') {
+      const sport = this.mySport();
+      if (sport) this.openRoles(sport); else this.ctx.toast('Join a team first to assign a sport role.', 2200);
       return true;
     }
     if (code === 'KeyZ') {
@@ -381,11 +387,27 @@ export class ParkClient {
         { id: 'start', label: g.st === 'over' ? 'Play again' : 'Start game', cls: 'go' as const, disabled: !both || !lobby },
         ...(mine ? [{ id: 'reset', label: 'New game', cls: 'warn' as const }] : []),
         { id: 'bots', label: this.snap.botFill?.[s] ? '✓ Bot fill enabled · Turn off' : 'Add computer players (bot fill)', disabled: !lobby },
+        { id: 'roles', label: 'Assign roles (R)' },
         { id: 'close', label: 'Close' },
       ],
     });
   }
+  private openRoles(sport: Sport): void {
+    this.roleSport = sport;
+    const choices: Record<Sport, string[]> = {
+      football: ['QB','Center','RB','WR','LB','DB'],
+      baseball: ['Batter','Pitcher','Catcher','Infielder','Outfielder'],
+      basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center'],
+    };
+    const current = new Map<number,string>((this.snap?.roles?.[sport] ?? []) as Array<[number,string]>);
+    this.ctx.panel({ id: 'pk:roles', title: `${SPORT_NAME[sport]} · Assign your role`, lines: [`Your current role: ${current.get(this.me) ?? 'Unassigned'}`, 'Choose your position.'], buttons: [...choices[sport].map(role => ({ id: role, label: current.get(this.me) === role ? `✓ ${role}` : role })), { id: 'close', label: 'Done' }] });
+  }
   onPanel(kind: string, id: string): void {
+    if (kind === 'pk:roles') {
+      const sport = this.roleSport;
+      if (sport && id !== 'close') this.ctx.net.sendPark({ a: 'role', sport, role: id });
+      this.ctx.closePanel(); this.roleSport = null; return;
+    }
     if (kind === 'pk:sam') {
       if (id === 'yes' || id === 'stop' || id === 'no') this.ctx.net.sendPark({ a: 'sam', choice: id });
       this.ctx.closePanel(); return;
@@ -393,7 +415,8 @@ export class ParkClient {
     const s = kind.slice(3) as Sport;
     if (!SPORTS.includes(s)) return;
     const net = this.ctx.net;
-    if (id === 'A' || id === 'B') net.sendPark({ a: 'team', sport: s, team: id });
+    if (id === 'roles') this.openRoles(s);
+    else if (id === 'A' || id === 'B') net.sendPark({ a: 'team', sport: s, team: id });
     else if (id === 'leave') net.sendPark({ a: 'leave', sport: s });
     else if (id === 'start') {
       // a game starts with everyone on a team standing where they are; make sure a fresh game begins from lobby/over
