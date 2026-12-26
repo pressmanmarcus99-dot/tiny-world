@@ -1058,7 +1058,7 @@ export class ParkSim {
           const goal=team==='A'?FOOT.goalRed:FOOT.goalBlue;
           if(!this.fb.live && this.fb.snapper===b.id && this.cool(`botsnap${b.id}`,.9)) this.act(b.id,b,{a:'act',power:.5});
           else if(this.fb.live && role==='QB' && this.cool(`botpass${b.id}`,1.8)) {
-            const receiver=[...this.roster.football].filter(([pid,t])=>t===team&&pid!==b.id&&['WR','RB'].includes(this.roles.football.get(pid)??'')).map(([pid])=>this.person(pid)).filter((v):v is ParkPerson=>!!v).sort((a,b)=>Math.hypot(a.x-b.x,a.y-b.y)-Math.hypot(a.x-b.x,a.y-b.y))[0];
+            const receiver=[...this.roster.football].filter(([pid,t])=>t===team&&pid!==b.id&&['WR','RB'].includes(this.roles.football.get(pid)??'')).map(([pid])=>this.person(pid)).filter((v):v is ParkPerson=>!!v).sort((left,right)=>Math.hypot(left.x-b.x,left.y-b.y)-Math.hypot(right.x-b.x,right.y-b.y))[0];
             if(receiver) this.act(b.id,b,{a:'act',power:.62,tx:receiver.x+dir*3,ty:receiver.y});
             else move(b,goal-dir*1.2,b.y,4.8);
           } else if(this.fb.live) { move(b,goal-dir*1.2,b.y,5.2); if(Math.abs(b.x-goal)<1.4)this.touchdown(b.id,team); }
