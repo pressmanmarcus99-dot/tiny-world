@@ -348,7 +348,7 @@ export class ParkClient {
   }
 
   private rulesFor(s: Sport): string[] {
-    if (s === 'football') return ['Coin toss starts the game. Four downs to gain 10 yards. Space throws; Q quick pass. Z tackles on defense or dives with the ball. X blocks a pass (avoid contact with the receiver: pass interference). V attempts a field goal; B punts. Touchdowns are 6, field goals 3, safeties 2; touchdowns lead to a 2-point try. First to 21 or most points at 6:00.'];
+    if (s === 'football') return ['Coin toss starts the game. The snapper picks up the ball at the line; press Q to snap immediately or hold Space to charge the snap. The quarterback receives it. Four downs to gain 10 yards. Space throws; Q quick pass after the snap. Z tackles on defense or dives with the ball. X blocks a pass. V attempts a field goal; B punts. Touchdowns are 6, field goals 3, safeties 2; touchdowns lead to a 2-point try. First to 21 or most points at 6:00.'];
     if (s === 'baseball') return ['Fielding team: pitcher throws from the mound (Space); fielders tag runners or force them out. Batter: Space for a standard swing, Z to pull, X for opposite field. Shorter hits reward precise timing with more power. Three innings, three outs each half.'];
     return ['Dribble to move; Space for a set shot, Z for a jump shot, Q to pass. X or Z near a shooter to contest/block. Inside the arc 2 points, outside 3. First to 11, or most points at 5:00.'];
   }
@@ -373,7 +373,11 @@ export class ParkClient {
       return `${TEAM_NAME[t]} team: ${ns.length ? ns.join(', ') : 'nobody yet'}`;
     };
     const lines = [this.scoreText(s), list('A'), list('B'), ...(this.msgs[s] || g.msg ? [String(g.msg || this.msgs[s])] : []), ...this.rulesFor(s)];
-    if (s === 'baseball' && g.st === 'play') lines.splice(3, 0, `At bat: ${names.get(g.batter) ?? '-'}  ·  Pitching: ${names.get(g.pitcher) ?? '-'}`);
+    if (s === 'baseball' && g.st === 'play') {
+      lines.splice(3, 0, `At bat: ${names.get(g.batter) ?? '-'}  ·  Pitching: ${names.get(g.pitcher) ?? '-'}`);
+      const order = (g.battingOrder?.[g.top ? 'A' : 'B'] ?? []) as number[];
+      lines.splice(4, 0, `Batting order: ${order.map((pid: number, i: number) => `${i + 1}. ${names.get(pid) ?? 'Player'}`).join('  ·  ') || 'Waiting for lineup'}`);
+    }
     const both = roster.some((r) => r[1] === 'A') && roster.some((r) => r[1] === 'B');
     const lobby = g.st !== 'play';
     this.ctx.panel({
