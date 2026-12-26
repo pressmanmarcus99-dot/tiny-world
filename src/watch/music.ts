@@ -32,11 +32,9 @@ export class MusicSystem {
   private active: Instrument | null = null;
   private jamId = '';
   private jamTitle = 'Open jam';
-  private selectedSheet = '';
   private seq: number[] = [];
   private audio: AudioContext | null = null;
   private nextNote = 0;
-  private lastPlayed = 0;
   private listeners: Array<{ id: string; name: string; instrument: string }> = [];
   private lastTip = 0;
 
@@ -156,7 +154,7 @@ export class MusicSystem {
     const instrument = this.active && sheet.parts[this.active] ? this.active : (this.data.owned.find(n => sheet.parts[n]) ?? this.data.owned[0]);
     const part = sheet.parts[instrument] ?? [];
     if (!part.length) return alert('There is no part for your instrument in this sheet.');
-    this.active = instrument; this.seq = [...part]; this.nextNote = 0; this.lastPlayed = 0;
+    this.active = instrument; this.seq = [...part]; this.nextNote = 0;
     this.close();
     this.world.send({ type: 'music', action: 'scoreStart', jamId: this.jamId || 'score-' + Date.now(), title: sheet.title, instrument });
     this.showScore(sheet.title, part, sheet.bpm);
