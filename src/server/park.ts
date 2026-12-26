@@ -708,7 +708,7 @@ export class ParkSim {
     ball.h=0; f.live=false; f.air=false; f.punt=false;
     f.poss=other(team); f.down=1; f.try=false;
     if (good) { if(team==='A')f.a+=3;else f.b+=3; this.say(`FIELD GOAL! ${TEAM_NAME[team]} add 3 points.`, 'football'); this.event('score',id,{sport:'football',team,pts:3,fieldGoal:1}); this.kickoff(other(team)); }
-    else { this.say('Field goal is no good! Turnover on downs.','football'); f.los={x:p.x,y:p.y}; f.fd=f.los.x+(f.poss==='A'?12:-12); this.put(ball,f.los.x,f.los.y); }
+    else { this.say('Field goal is no good! Turnover on downs.','football'); f.los={x:p.x,y:p.y}; f.fd=f.los.x+(f.poss==='A'?12:-12); this.prepareSnap(); }
   }
   private punt(id: number, p: ParkPerson): void {
     const f=this.fb, ball=this.balls.football, team=this.team(id,'football');
