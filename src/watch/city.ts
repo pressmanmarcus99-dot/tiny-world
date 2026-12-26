@@ -34,7 +34,7 @@ export const outYawOf = (f: Facing): number => (f === 'n' ? Math.PI / 2 : f === 
 
 export const DOOR_REACH = 2.6;
 export const SIDEWALK = 3.2;
-export const TOWN_BOUNDS = { x0: -370, y0: -235, x1: 370, y1: 450 };
+export const TOWN_BOUNDS = { x0: -370, y0: -235, x1: 370, y1: 500 };
 
 type P = [number, number];
 export interface Road {
@@ -91,7 +91,7 @@ export const ROADS: ReadonlyArray<Road> = [
   road('link4', 'Vine Street', 16, [[180, -126], [190, -160], [180, -196]]),
   // Harborview North expansion: two new residential boulevards with room for full-size estates.
   road('northshore', 'Northshore Boulevard', 20, [[-350, 220], [-240, 232], [-120, 220], [0, 232], [120, 220], [240, 232], [350, 220]]),
-  road('ridge', 'Ridgeway Drive', 20, [[-350, 350], [-240, 362], [-120, 350], [0, 362], [120, 350], [240, 362], [350, 350]]),
+  road('ridge', 'Ridgeway Drive', 20, [[-350, 390], [-240, 402], [-120, 390], [0, 402], [120, 390], [240, 402], [350, 390]]),
 ];
 
 const ROAD_BY_ID = new Map(ROADS.map((r) => [r.id, r]));
