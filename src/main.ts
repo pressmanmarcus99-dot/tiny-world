@@ -26,11 +26,12 @@ function setupLivescapeTitle(): void {
   const startButton = document.getElementById('intro-start-button');
   const videoWrap = document.getElementById('intro-video-wrap');
   const video = document.getElementById('intro-video') as HTMLVideoElement | null;
+  const skipButton = document.getElementById('intro-skip-button');
   const menu = document.getElementById('title-menu');
   const fill = document.getElementById('title-loading-fill') as HTMLElement | null;
   const copy = document.getElementById('title-loading-copy');
   const music = document.getElementById('livescape-title-audio') as HTMLAudioElement | null;
-  if (!brand || !credit || !startGate || !startButton || !videoWrap || !video || !menu || !fill || !copy || !music) return;
+  if (!brand || !credit || !startGate || !startButton || !videoWrap || !video || !skipButton || !menu || !fill || !copy || !music) return;
 
   let loadingDone = false;
   let musicDone = false;
@@ -109,6 +110,14 @@ function setupLivescapeTitle(): void {
     credit.classList.remove('active');
     startGate.classList.add('active');
   }, 5000);
+
+  video.addEventListener('click', () => videoWrap.classList.add('skip-visible'));
+  skipButton.addEventListener('click', (event) => {
+    event.stopPropagation();
+    video.pause();
+    videoWrap.classList.remove('skip-visible');
+    showSunset();
+  });
 
   startButton.addEventListener('click', () => {
     startGate.classList.remove('active');
