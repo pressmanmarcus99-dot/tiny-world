@@ -6,6 +6,7 @@ export class TownMap {
   private mini: HTMLCanvasElement;
   private full: HTMLDivElement;
   private fullCanvas: HTMLCanvasElement;
+  private tooltip: HTMLDivElement;
   private x = 0;
   private y = 0;
   private yaw = 0;
@@ -51,6 +52,11 @@ export class TownMap {
     this.mini = this.root.querySelector('#harborview-minimap') as HTMLCanvasElement;
     this.full = this.root.querySelector('#harborview-full-map') as HTMLDivElement;
     this.fullCanvas = this.root.querySelector('#harborview-full-canvas') as HTMLCanvasElement;
+    this.tooltip = document.createElement('div');
+    this.tooltip.style.cssText = 'display:none;position:absolute;z-index:6;pointer-events:none;padding:6px 9px;background:#fff;color:#111;border:1px solid #111;border-radius:3px;font:700 12px/1.2 sans-serif;box-shadow:0 2px 8px #0005;white-space:nowrap;';
+    this.full.append(this.tooltip);
+    this.fullCanvas.addEventListener('pointermove', (event) => this.showHoverLabel(event));
+    this.fullCanvas.addEventListener('pointerleave', () => { this.tooltip.style.display = 'none'; });
     this.root.querySelector('#harborview-map-open')?.addEventListener('click', () => this.toggleFull());
     this.root.querySelector('#harborview-map-close')?.addEventListener('click', () => this.toggleFull(false));
     window.addEventListener('keydown', (event) => {
@@ -75,6 +81,26 @@ export class TownMap {
   update(x: number, y: number, yaw: number): void {
     this.x = x; this.y = y; this.yaw = yaw;
     if (this.visible) this.draw();
+  }
+
+  private showHoverLabel(event: PointerEvent): void {
+    if (!this.expanded) return;
+    const rect = this.fullCanvas.getBoundingClientRect();
+    const b = TOWN_BOUNDS;
+    const w = this.fullCanvas.width, h = this.fullCanvas.height, pad = 44;
+    const scale = Math.min((w - pad * 2) / (b.x1 - b.x0), (h - pad * 2) / (b.y1 - b.y0));
+    const ox = (w - (b.x1 - b.x0) * scale) / 2 - b.x0 * scale;
+    const oy = (h - (b.y1 - b.y0) * scale) / 2 + b.y1 * scale;
+    const px = (event.clientX - rect.left) * (w / rect.width);
+    const py = (event.clientY - rect.top) * (h / rect.height);
+    const worldX = (px - ox) / scale;
+    const worldY = (oy - py) / scale;
+    const building = [...BUILDINGS].reverse().find(q => worldX >= q.x0 && worldX <= q.x1 && worldY >= q.y0 && worldY <= q.y1);
+    if (!building) { this.tooltip.style.display = 'none'; return; }
+    this.tooltip.textContent = building.label;
+    this.tooltip.style.left = `${event.clientX + 14}px`;
+    this.tooltip.style.top = `${event.clientY + 14}px`;
+    this.tooltip.style.display = 'block';
   }
 
   private toggleFull(force?: boolean): void {
@@ -113,7 +139,6 @@ export class TownMap {
       if (detailed) {
         const mid = road.line[Math.floor(road.line.length/2)];
         const p = pt(mid[0],mid[1]);
-        ctx.fillStyle = '#e7e2d2'; ctx.font = '12px sans-serif'; ctx.fillText(road.name.toUpperCase(), p[0]+5, p[1]-7);
       }
     }
     // Waterfront/bay silhouette and piers, based on the harbour area.
@@ -131,7 +156,6 @@ export class TownMap {
       ctx.fillRect(a[0],a[1],c[0]-a[0],c[1]-a[1]); ctx.globalAlpha=1;
       if (detailed) {
         ctx.strokeStyle='#e7e5d8';ctx.lineWidth=1;ctx.strokeRect(a[0],a[1],c[0]-a[0],c[1]-a[1]);
-        ctx.fillStyle='#fff';ctx.font='11px sans-serif';ctx.fillText(q.label, a[0]+3,a[1]+13);
       }
     }
     // Residential lots and trees.
