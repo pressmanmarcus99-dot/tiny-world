@@ -367,8 +367,17 @@ export interface Lot {
   building?: string;
   unit?: number;
 }
-/** What fits where: small plots for cabins, medium for lofts and family houses, large for mansions; flats go in apartment blocks. */
-export const LOT_FITS: Record<LotClass, string[]> = { S: ['cabin'], M: ['loft', 'house', 'cabin'], L: ['mansion', 'house', 'loft', 'cabin'], U: ['studio', 'flat'] };
+/**
+ * Every catalogue home must be purchasable from the Realty Office. The largest Harborview
+ * residential plots are also the designated premium-estate sites; the home plan itself keeps
+ * its full catalogue footprint when built. Smaller lots accept the compact homes they can host.
+ */
+export const LOT_FITS: Record<LotClass, string[]> = {
+  S: ['cabin', 'townhouse'],
+  M: ['studio', 'flat', 'loft', 'cabin', 'townhouse', 'house'],
+  L: ['studio', 'flat', 'loft', 'cabin', 'townhouse', 'house', 'tower', 'mansion', 'villa', 'estate', 'palace', 'citadel'],
+  U: ['studio', 'flat'],
+};
 export const LOT_SIZE: Record<'S' | 'M' | 'L', { w: number; d: number }> = { S: { w: 18, d: 15 }, M: { w: 26, d: 19 }, L: { w: 36, d: 26 } };
 
 const houseLots: Lot[] = [];
