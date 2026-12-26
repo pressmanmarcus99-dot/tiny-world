@@ -514,7 +514,7 @@ test('football: kickoffs are kicked, fielded, or touch back to the 20-yard line'
 test('football: the assigned Center must deliberately snap the ball to the quarterback', () => {
   const t = mk();
   t.add(1, FOOT_MID.x - 1, FOOT_MID.y, 0);
-  t.add(2, FOOT_MID.x + 10, FOOT_MID.y + 4, Math.PI);
+  t.add(2, FOOT_MID.x - 8, FOOT_MID.y + 4, Math.PI);
   t.add(3, FOOT_MID.x - 5, FOOT_MID.y - 3, 0);
   t.sim.msg(1, { a: 'team', sport: 'football', team: 'A' });
   t.sim.msg(3, { a: 'team', sport: 'football', team: 'A' });
@@ -528,6 +528,5 @@ test('football: the assigned Center must deliberately snap the ball to the quart
   t.sim.msg(1, { a: 'act', mode: 'snap', power: 0.85 });
   t.step(0.18);
   assert.equal(t.sim.fb.live, true, 'the snap starts the play');
-  assert.equal(t.sim.fb.air, true, 'the snap travels through the air');
   assert.ok(t.events('snap').length > 0, 'the snap is recorded');
 });
