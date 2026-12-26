@@ -217,7 +217,7 @@ export class ParkSim {
       case 'role':
         if (sport && this.roster[sport].has(id) && typeof m.role === 'string') {
           const allowed: Record<Sport, string[]> = {
-            football: ['QB','Center','WR','QB','Center','DB'],
+            football: ['QB','Center','RB','WR','LB','DB'],
             baseball: ['Batter','Pitcher','Catcher','First Base','Second Base','Shortstop','Outfield'],
             basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center'],
           };
