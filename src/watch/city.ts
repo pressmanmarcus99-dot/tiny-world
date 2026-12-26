@@ -2,6 +2,7 @@
 // residential streets and apartment blocks. Pure data, built deterministically at load time, so the server, the browser and the
 // tests all agree. Coordinates are metres, x east, y north, z up.
 import { BOAT_SHOP, TACKLE_SHOP } from './harbor';
+import { propertyType } from './catalog';
 import type { SportId } from '../sports/league';
 
 export type BuildingKind = 'stadium' | 'arena' | 'shop' | 'realty' | 'sports' | 'venue' | 'job' | 'store' | 'place' | 'apartments' | 'site' | 'motor' | 'transit';
@@ -33,7 +34,7 @@ export const outYawOf = (f: Facing): number => (f === 'n' ? Math.PI / 2 : f === 
 
 export const DOOR_REACH = 2.6;
 export const SIDEWALK = 3.2;
-export const TOWN_BOUNDS = { x0: -270, y0: -235, x1: 270, y1: 190 };
+export const TOWN_BOUNDS = { x0: -370, y0: -235, x1: 370, y1: 450 };
 
 type P = [number, number];
 export interface Road {
@@ -88,6 +89,9 @@ export const ROADS: ReadonlyArray<Road> = [
   road('link2', 'Station Road', 16, [[-30, -100], [-70, -150], [-90, -212]]),
   road('link3', 'Orchard Road', 16, [[50, -16], [38, -70], [60, -128]]),
   road('link4', 'Vine Street', 16, [[180, -126], [190, -160], [180, -196]]),
+  // Harborview North expansion: two new residential boulevards with room for full-size estates.
+  road('northshore', 'Northshore Boulevard', 20, [[-350, 220], [-240, 232], [-120, 220], [0, 232], [120, 220], [240, 232], [350, 220]]),
+  road('ridge', 'Ridgeway Drive', 20, [[-350, 350], [-240, 362], [-120, 350], [0, 362], [120, 350], [240, 362], [350, 350]]),
 ];
 
 const ROAD_BY_ID = new Map(ROADS.map((r) => [r.id, r]));
@@ -352,7 +356,7 @@ lay('industrial', -1, 12, WORK.slice(8), 5);
 export const BUILDINGS: ReadonlyArray<Building> = built;
 
 // ------------------------------------------------------------------ house lots
-export type LotClass = 'S' | 'M' | 'L' | 'U';
+export type LotClass = 'S' | 'M' | 'L' | 'XL' | 'XXL' | 'U';
 export interface Lot {
   index: number;
   x0: number;
@@ -368,20 +372,24 @@ export interface Lot {
   unit?: number;
 }
 /**
- * Every catalogue home must be purchasable from the Realty Office. The largest Harborview
- * residential plots are also the designated premium-estate sites; the home plan itself keeps
- * its full catalogue footprint when built. Smaller lots accept the compact homes they can host.
+ * Plot classes describe available land; purchase eligibility is calculated from the actual
+ * plot dimensions below, not a hard-coded list of property names.
  */
 export const LOT_FITS: Record<LotClass, string[]> = {
-  S: ['cabin', 'townhouse'],
-  M: ['studio', 'flat', 'loft', 'cabin', 'townhouse', 'house'],
-  L: ['studio', 'flat', 'loft', 'cabin', 'townhouse', 'house', 'tower', 'mansion', 'villa', 'estate', 'palace', 'citadel'],
+  S: ['studio', 'cabin', 'flat', 'townhouse'],
+  M: ['studio', 'cabin', 'flat', 'loft', 'townhouse', 'house'],
+  L: ['studio', 'cabin', 'flat', 'loft', 'townhouse', 'house', 'tower', 'mansion'],
+  XL: ['studio', 'cabin', 'flat', 'loft', 'townhouse', 'house', 'tower', 'mansion', 'villa', 'estate'],
+  XXL: ['studio', 'cabin', 'flat', 'loft', 'townhouse', 'house', 'tower', 'mansion', 'villa', 'estate', 'palace', 'citadel'],
   U: ['studio', 'flat'],
 };
-export const LOT_SIZE: Record<'S' | 'M' | 'L', { w: number; d: number }> = { S: { w: 18, d: 15 }, M: { w: 26, d: 19 }, L: { w: 36, d: 26 } };
+export const LOT_SIZE: Record<'S' | 'M' | 'L' | 'XL' | 'XXL', { w: number; d: number }> = {
+  S: { w: 18, d: 15 }, M: { w: 26, d: 19 }, L: { w: 36, d: 26 },
+  XL: { w: 52, d: 40 }, XXL: { w: 68, d: 56 },
+};
 
 const houseLots: Lot[] = [];
-function lots(roadId: string, side: 1 | -1, start: number, classes: Array<'S' | 'M' | 'L'>, gap = 4): void {
+function lots(roadId: string, side: 1 | -1, start: number, classes: Array<'S' | 'M' | 'L' | 'XL' | 'XXL'>, gap = 4): void {
   const r = roadById(roadId);
   let s = start;
   for (const c of classes) {
@@ -402,6 +410,13 @@ lots('central', -1, 14, ['L', 'M']);
 lots('link2', 1, 10, ['S', 'S']);
 lots('link2', -1, 10, ['S', 'M']);
 lots('west', 1, 10, ['S']);
+// ---- Harborview North: new roads and larger plots for every premium home size.
+// These are genuine additional lots, not virtual purchase slots: houses render on this land,
+// the lots participate in collision, ownership, address registration and the Realty Office.
+lots('northshore', 1, 28, ['XXL', 'XL', 'XL', 'L']);
+lots('northshore', -1, 28, ['XXL', 'XL', 'XL', 'L']);
+lots('ridge', 1, 28, ['XXL', 'XXL', 'XL', 'L']);
+lots('ridge', -1, 28, ['XXL', 'XL', 'XL', 'L']);
 
 const unitLots: Lot[] = [];
 for (const q of built) {
@@ -415,7 +430,15 @@ export const LOT_COUNT = LOTS.length;
 /** Does a home of this property type fit on this lot? */
 export const lotFits = (index: number, typeId: string): boolean => {
   const l = LOTS[index];
-  return !!l && LOT_FITS[l.cls].includes(typeId);
+  if (!l) return false;
+  // Apartment units are fixed-size homes; every ground lot is evaluated by its real footprint.
+  if (l.cls === 'U') return typeId === 'studio' || typeId === 'flat';
+  const type = propertyType(typeId);
+  const lotW = l.x1 - l.x0;
+  const lotD = l.y1 - l.y0;
+  const across = l.facing === 'e' || l.facing === 'w' ? lotD : lotW;
+  const depth = l.facing === 'e' || l.facing === 'w' ? lotW : lotD;
+  return (across >= type.plotW && depth >= type.plotD) || (across >= type.plotD && depth >= type.plotW);
 };
 
 // ------------------------------------------------------------------ the tower site, trees and the spawn point
