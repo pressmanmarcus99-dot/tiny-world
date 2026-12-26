@@ -63,17 +63,21 @@ const lookAt=(eye:V3,center:V3)=>{
 };
 const add=(a:Obj[],shape:Obj['shape'],p:V3,s:V3,color:number,r?:V3)=>{a.push({shape,p,s,c:C(color),r});};
 const person=(a:Obj[],x:number,y:number,z:number,shirt:number,pants:number,skin:number,pose=0)=>{
- const swing=Math.sin(performance.now()/360+pose)*.22;
- const stride=Math.cos(performance.now()/360+pose)*.07;
- add(a,'cylinder',[x,y,z+1.12],[.27,.22,.43],shirt,[0,0,pose*.08]);
- add(a,'sphere',[x,y,z+1.72],[.23,.23,.25],skin);
- add(a,'sphere',[x,y,z+1.91],[.22,.22,.12],pants);
- add(a,'cylinder',[x-.14,y,z+.48+stride],[.11,.11,.48],pants,[0,0,-.04+swing]);
- add(a,'cylinder',[x+.14,y,z+.48-stride],[.11,.11,.48],pants,[0,0,.04-swing]);
- add(a,'cylinder',[x-.31,y,z+1.12],[.095,.095,.39],shirt,[0,Math.PI/2,-.18+pose*.12+swing]);
- add(a,'cylinder',[x+.31,y,z+1.12],[.095,.095,.39],shirt,[0,Math.PI/2,.18-pose*.12-swing]);
- add(a,'sphere',[x-.48,y,z+1.12+swing*.2],[.105,.105,.11],skin);
- add(a,'sphere',[x+.48,y,z+1.12-swing*.2],[.105,.105,.11],skin);
+ const phase=performance.now()/230+pose;
+ const swing=Math.sin(phase)*.38;
+ const stride=Math.cos(phase)*.15;
+ const travel=Math.sin(phase*.34)*.78;
+ const lean=Math.sin(phase*.55)*.1;
+ const px=x+travel;
+ add(a,'cylinder',[px,y,z+1.12],[.27,.22,.43],shirt,[0,0,pose*.08+lean]);
+ add(a,'sphere',[px,y,z+1.72],[.23,.23,.25],skin,[0,0,lean*.5]);
+ add(a,'sphere',[px,y,z+1.91],[.22,.22,.12],pants);
+ add(a,'cylinder',[px-.14,y,z+.48+stride],[.11,.11,.48],pants,[0,0,-.04+swing]);
+ add(a,'cylinder',[px+.14,y,z+.48-stride],[.11,.11,.48],pants,[0,0,.04-swing]);
+ add(a,'cylinder',[px-.31,y,z+1.12],[.095,.095,.39],shirt,[0,Math.PI/2,-.18+pose*.12+swing]);
+ add(a,'cylinder',[px+.31,y,z+1.12],[.095,.095,.39],shirt,[0,Math.PI/2,.18-pose*.12-swing]);
+ add(a,'sphere',[px-.48,y,z+1.12+swing*.2],[.105,.105,.11],skin);
+ add(a,'sphere',[px+.48,y,z+1.12-swing*.2],[.105,.105,.11],skin);
 };
 
 function sceneFor(id:string):FilmScene{
@@ -134,7 +138,7 @@ function sceneFor(id:string):FilmScene{
    for(let i=0;i<7;i++){add(a,'cylinder',[-6+i*2,2,1.7],[.32,.32,1.7],0x4e4a66);add(a,'cone',[-6+i*2,2,3.6],[.5,.5,.5],0x68617d);}
    add(a,'sphere',[Math.sin(t*.7)*1.4,0,1.6],[.85,.45,1.1],0x171622);add(a,'sphere',[Math.sin(t*.7)*1.4,0,2.65],[.4,.38,.42],0x26213b);add(a,'sphere',[0,-.2,3.5],[.35,.35,.35],0xd6bb6b);
   }
-  const act=Math.min(3,Math.floor(shot/3));
+  const act=shot%4;
   // Distinct set pieces change as the story advances, rather than leaving one static stage behind.
   if(id==='claws'){
    if(act===0){add(a,'cylinder',[-6,1,1.4],[.16,.16,1.5],0xe1d4b2);add(a,'cone',[-6,1,3],[.35,.35,.5],0xd6b98b);}
@@ -215,8 +219,23 @@ export class Cinema3D {
   gl.clearColor(palette[0],palette[1],palette[2],1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const p=this.program!;gl.useProgram(p);
   const planned=this.shotPlan[shot];
-  const eye:[number,number,number]=planned?.eye??[Math.sin(elapsed*.12)*.75,-11+Math.sin(shot*.7)*.35,5.2+Math.sin(elapsed*.17)*.25];
-  const target:[number,number,number]=planned?.target??[0,0,1.1];
+  const baseEye:[number,number,number]=planned?.eye??[Math.sin(elapsed*.12)*.75,-11+Math.sin(shot*.7)*.35,5.2+Math.sin(elapsed*.17)*.25];
+  const baseTarget:[number,number,number]=planned?.target??[0,0,1.1];
+  // Three camera edits inside every scene: wide establishing shot, moving medium, close reaction.
+  const sceneProgress=(elapsed%this.shotDuration)/this.shotDuration;
+  const cameraCut=Math.min(2,Math.floor(sceneProgress*3));
+  const zoom=cameraCut===0?1:cameraCut===1?.82:.7;
+  const side=(cameraCut===1?-.62:cameraCut===2?.68:0)*(shot%2===0?1:-1);
+  const eye:[number,number,number]=[
+   baseTarget[0]+(baseEye[0]-baseTarget[0])*zoom+side+Math.sin(elapsed*.7)*.08,
+   baseTarget[1]+(baseEye[1]-baseTarget[1])*zoom,
+   baseTarget[2]+(baseEye[2]-baseTarget[2])*zoom+Math.sin(elapsed*.55)*.1
+  ];
+  const target:[number,number,number]=[
+   baseTarget[0]+Math.sin(elapsed*.42)*.22,
+   baseTarget[1]+Math.cos(elapsed*.31)*.12,
+   baseTarget[2]+Math.sin(elapsed*.6)*.05
+  ];
   const vp=mul(perspective(0.78,this.canvas.width/this.canvas.height,.1,100),lookAt(eye,target));
   const scene=sceneFor(this.filmId);const objs=scene.objects(elapsed,shot);
   const pos=gl.getAttribLocation(p,'aPosition'),normal=gl.getAttribLocation(p,'aNormal'),mvpLoc=gl.getUniformLocation(p,'uMvp'),modelLoc=gl.getUniformLocation(p,'uModel'),colorLoc=gl.getUniformLocation(p,'uColor');
