@@ -15,7 +15,7 @@ export const PIERS: ReadonlyArray<Rect> = [
   { x0: 332, y0: -116, x1: 336, y1: -44 },
 ];
 /** How far you can walk: the town plus the harbour front and its piers. */
-export const WALK_BOUNDS = { x0: -270, y0: -235, x1: 430, y1: 190 };
+export const WALK_BOUNDS = { x0: -370, y0: -235, x1: 430, y1: 450 };
 
 const inR = (r: Rect, x: number, y: number): boolean => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
 export const onPromenade = (x: number, y: number): boolean => inR(PROMENADE, x, y);
