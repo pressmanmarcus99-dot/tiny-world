@@ -43,6 +43,7 @@
     "e2e:gifting": "node scripts/e2e-gifting.mjs",
     "e2e:park": "node scripts/e2e-park.mjs",
     "e2e:seasons": "node scripts/e2e-seasons.mjs",
+    "e2e:arrows": "node scripts/e2e-arrows.mjs",
     "e2e:fishing": "node scripts/e2e-fishing.mjs",
     "e2e:console": "node scripts/e2e-console.mjs",
     "e2e:floors": "node scripts/e2e-floors.mjs",

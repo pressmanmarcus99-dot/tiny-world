@@ -47,7 +47,7 @@ import { lotFits, outYawOf } from './city';
 import { PlaceClient } from './placeMode';
 import { ParkClient } from './parkMode';
 import { dateAt, type Season } from './calendar';
-import { applyHolidayPrices } from './holidayShop';
+import { applyHolidayPrices, buildingSale, saleBuildingIds } from './holidayShop';
 import { SEASON_PAL, SeasonFx } from './seasonFx';
 import { propMesh } from './placeScene';
 import { archIdFor } from './places';
@@ -67,7 +67,7 @@ import { BLDS, EAT_IN, MENUS, ROAD, buildScape, menuPrice, nearestSpot, scapeMes
 import { motorAction, motorPanel } from './motorPanels';
 import { newState as newCarState, spawnSpot, step as stepCar, type CarState } from './townCar';
 import { BUILDINGS, Crowd, LOTS, TOWN_SPAWN, nearestPoi as nearestTownPoi, shopDef, townBlocked, townPois, type TownPoi } from './town';
-import { buildHouse, buildTower, buildTown, buildTownGlow } from './townScene';
+import { buildHolidayDecor, buildHouse, buildTower, buildTown, buildTownGlow } from './townScene';
 import { BONUS_CHOICES, businessPrice } from '../server/town';
 import { describeNeeds } from './needs';
 import { VenueClient } from './venueMode';
@@ -163,6 +163,7 @@ export class WatchMode {
   private npcs = new Crowd();
   private townSeason: Season | null = null;
   private townFx = new SeasonFx();
+  private decor = new Map<string, { solid: GpuMesh; lightsA: GpuMesh; lightsB: GpuMesh; sale: Map<string, number>; doors: Array<{ id: string; x: number; y: number; yaw: number }> }>();
   private townMesh: { town: GpuMesh; houses: Map<string, GpuMesh>; glow: GpuMesh } | null = null;
   private towers = new Map<number, GpuMesh>();
   /** Where you reappear in town after leaving a building. */
@@ -3581,7 +3582,7 @@ export class WatchMode {
     const inp = {
       forward: blockedUi ? 0 : (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0),
       strafe: blockedUi ? 0 : (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0),
-      turn: blockedUi ? 0 : (k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0),
+      turn: blockedUi ? 0 : (k.has('ArrowLeft') ? 1 : 0) - (k.has('ArrowRight') ? 1 : 0), // yaw grows counter-clockwise: Left turns left, Right turns right
       run: k.has('ShiftLeft') || k.has('ShiftRight'),
     };
     // Sitting or lying: walking keys get you up; turning your head is allowed (not while lying).
@@ -3612,7 +3613,7 @@ export class WatchMode {
       const lotInfo = p?.kind === 'house' ? this.world.lots.find((x) => x.lot === p.lot) : undefined;
       const lotMine = lotInfo ? this.wallet.data.props.some((q) => this.world.homeAddrs[q.pid] === lotInfo.address) : false;
       const dd = this.deliveryAtDoor();
-      this.prompt = dd ? `E · take your delivery from ${dd.courier}` : p ? (p.kind === 'house' ? (lotMine ? `E · go into your house (${lotInfo?.address})` : `E · visit ${lotInfo?.owner}'s house (${lotInfo?.address})`) : `E · enter ${q?.label ?? p.label}`) : '';
+      this.prompt = dd ? `E · take your delivery from ${dd.courier}` : p ? (p.kind === 'house' ? (lotMine ? `E · go into your house (${lotInfo?.address})` : `E · visit ${lotInfo?.owner}'s house (${lotInfo?.address})`) : `E · enter ${q?.label ?? p.label}${q && this.decorNow()?.sale.get(q.id) ? ` (🏷 ${Math.round(this.decorNow()!.sale.get(q.id)! * 100)}% off today)` : ''}`) : '';
       if (this.fishing) this.prompt = this.fishPrompt();
       else if (this.drv) this.prompt = this.drvPrompt;
       else if (this.world.riding) this.prompt = this.ridePrompt;
@@ -3728,6 +3729,27 @@ export class WatchMode {
     return this.townMesh;
   }
 
+  /** The decorations for today's holiday (or the days leading up to it), built once per holiday. */
+  private decorNow(): { solid: GpuMesh; lightsA: GpuMesh; lightsB: GpuMesh; sale: Map<string, number>; doors: Array<{ id: string; x: number; y: number; yaw: number }> } | null {
+    const now = this.clockNow();
+    applyHolidayPrices(now); // today's prices must be set before we look at what is on sale (cheap when nothing changed)
+    const d = dateAt(now);
+    const h = d.holiday ?? d.coming?.holiday;
+    if (!h) return null;
+    const key = `${h.id}:${d.holiday ? 'day' : 'lead'}`;
+    let c = this.decor.get(key);
+    if (!c) {
+      const ids = d.holiday ? saleBuildingIds(now) : new Set<string>();
+      const sale = new Map<string, number>();
+      for (const b of BUILDINGS) if (ids.has(b.id)) sale.set(b.id, buildingSale(b, now));
+      const m = buildHolidayDecor(h.id, ids);
+      const r = this.game.renderer;
+      c = { solid: r.createMesh(m.solid), lightsA: r.createMesh(m.lightsA), lightsB: r.createMesh(m.lightsB), sale, doors: BUILDINGS.filter((b) => sale.has(b.id)).map((b) => ({ id: b.id, x: b.door.x, y: b.door.y, yaw: outYaw(b.facing) })) };
+      this.decor.set(key, c);
+    }
+    return c;
+  }
+
   private renderTown(): void {
     const g = this.game;
     this.townMap.update(this.walker.x, this.walker.y, this.walker.yaw, Object.entries(this.world.town.businesses).filter(([, business]) => business.mine).map(([id]) => id));
@@ -3750,6 +3772,14 @@ export class WatchMode {
     const id = mat4Identity();
     r.draw(m.town, id, { doubleSided: true });
     this.townFx.render(r, this.seasonNow(), eye, performance.now() / 1000);
+    const decor = this.decorNow();
+    if (decor) {
+      r.draw(decor.solid, id, { doubleSided: true });
+      const tt = performance.now() / 1000;
+      const dim = 0.55 + (g.daylight?.night ?? 0) * 0.6;
+      r.draw(decor.lightsA, id, { unlit: true, doubleSided: true, tint: [dim * (0.7 + 0.3 * Math.sin(tt * 3.1)), dim * (0.7 + 0.3 * Math.sin(tt * 3.1)), dim * (0.7 + 0.3 * Math.sin(tt * 3.1))] });
+      r.draw(decor.lightsB, id, { unlit: true, doubleSided: true, tint: [dim * (0.7 - 0.3 * Math.sin(tt * 3.1)), dim * (0.7 - 0.3 * Math.sin(tt * 3.1)), dim * (0.7 - 0.3 * Math.sin(tt * 3.1))] });
+    }
     const dl = g.daylight;
     if (dl && dl.night > 0.08) r.draw(m.glow, id, { unlit: true, doubleSided: true, tint: [dl.night, dl.night * 0.82, dl.night * 0.45] });
     const fl = this.world.town.floors;
@@ -3768,6 +3798,10 @@ export class WatchMode {
       const pt = projectPoint(lv.view, lv.proj, [px, py, pz], cv.clientWidth, cv.clientHeight);
       if (pt && pt.depth < far) tags.push({ x: pt.x, y: pt.y, text, near: pt.depth });
     };
+    if (decor) for (const [bid, pct] of decor.sale) {
+      const sb = BUILDINGS.find((b) => b.id === bid);
+      if (sb) tag(sb.door.x, sb.door.y, 5.9, `🏷 SALE −${Math.round(pct * 100)}%`, 40);
+    }
     for (const info of this.world.lots) {
       const i = info.lot;
       if (LOTS[i]?.cls === 'U') continue; // a flat is part of its apartment block

@@ -1,5 +1,5 @@
 // Meshes for the open-world town (see town.ts for the layout).
-import { mat4Multiply, mat4RotationZ, mat4Translation } from '../engine/mat4';
+import { mat4Multiply, mat4RotationY, mat4RotationZ, mat4Translation } from '../engine/mat4';
 import { addGarage, garageSite } from './garage';
 import { MeshBuilder, hex, type MeshData, type RGB } from '../engine/mesh';
 import { BAY, PIERS, PROMENADE } from './harbor';
@@ -444,4 +444,118 @@ export function buildTower(floors: number): MeshData {
     b.box(x + w / 2 + 2, y, top + 10.4, 1.4, 1.0, 0.6, hex(0xb5502f));
   }
   return b.build();
+}
+
+
+// ---------------------------------------------------------------- holiday decorations
+interface Theme {
+  a: number;
+  b: number;
+  lights: number[];
+  prop: 'present' | 'pumpkin' | 'heart' | 'star' | 'flag' | 'bloom' | 'sun';
+}
+const THEMES: Record<string, Theme> = {
+  winter: { a: 0xc8202a, b: 0x1f7a3a, lights: [0xff3030, 0x30e060, 0xffd040, 0x4090ff], prop: 'present' },
+  newyear: { a: 0xd8a820, b: 0xc8ccd8, lights: [0xffd040, 0xffffff, 0xffe9a0], prop: 'star' },
+  nye: { a: 0xd8a820, b: 0xc8ccd8, lights: [0xffd040, 0xffffff, 0xffe9a0], prop: 'star' },
+  valentine: { a: 0xe8407a, b: 0xffc0d8, lights: [0xff5a9a, 0xff2a4a, 0xffc0d8], prop: 'heart' },
+  spring: { a: 0xf4a8c8, b: 0xffe070, lights: [0xffb0d0, 0xfff090, 0xb0ffb0], prop: 'bloom' },
+  midsummer: { a: 0xffd23a, b: 0x3ab0e0, lights: [0xffe060, 0x60d0ff], prop: 'sun' },
+  summerfest: { a: 0xd8202a, b: 0x2a4ab0, lights: [0xff3030, 0xffffff, 0x4080ff], prop: 'flag' },
+  harvest: { a: 0xd08a2a, b: 0x8a5a22, lights: [0xffb040, 0xff8a20], prop: 'pumpkin' },
+  halloween: { a: 0xf07a1a, b: 0x6a2a8a, lights: [0xff8a10, 0xb050ff, 0x70ff40], prop: 'pumpkin' },
+  thanks: { a: 0xb85a1a, b: 0xe0a030, lights: [0xffa030, 0xffd070], prop: 'pumpkin' },
+};
+
+/** Festive extras for a holiday: ornaments on the lamp posts and trees, a wreath and props at every door, and (on the day) a red SALE sign over the doors of shops that mark things down. `lightsA` and `lightsB` twinkle in turn. */
+export function buildHolidayDecor(id: string, saleIds: ReadonlySet<string>): { solid: MeshData; lightsA: MeshData; lightsB: MeshData } {
+  const th = THEMES[id] ?? THEMES.winter;
+  const solid = new MeshBuilder();
+  const la = new MeshBuilder();
+  const lb = new MeshBuilder();
+  const A = hex(th.a), B = hex(th.b), GREEN = hex(0x2a7a3a), WHITE = hex(0xf6f6f0);
+  let li = 0;
+  const bulb = (x: number, y: number, z: number): void => {
+    const c = hex(th.lights[li % th.lights.length]);
+    (li++ % 2 ? lb : la).box(x, y, z, 0.2, 0.2, 0.2, c);
+  };
+  // lamp posts
+  for (const r of ROADS)
+    for (let s = 14, k = 0; s < r.length - 8; s += 26, k++) {
+      const a = roadAt(r, s);
+      const side = k % 2 ? 1 : -1;
+      const off = r.w / 2 + SIDEWALK - 0.5;
+      const lx = a.x + a.nx * side * off;
+      const ly = a.y + a.ny * side * off;
+      if (roadEdgeDist(lx, ly, ROADS.filter((o) => o !== r)) < 0.5) continue;
+      solid.box(lx, ly, 3.1, 0.07, 0.9, 1.5, A);
+      solid.box(lx, ly, 3.1, 0.9, 0.07, 1.5, A);
+      solid.box(lx, ly, 3.1, 0.09, 0.5, 0.9, B);
+      solid.box(lx, ly, 3.1, 0.5, 0.09, 0.9, B);
+      for (let i = 0; i < 6; i++) bulb(lx + Math.cos((i / 6) * Math.PI * 2) * 0.55, ly + Math.sin((i / 6) * Math.PI * 2) * 0.55, 4.55);
+      themeProp(solid, th.prop, lx - a.nx * side * 0.9, ly - a.ny * side * 0.9, 0.7, A, B, GREEN, WHITE);
+    }
+  for (const t of TREES) for (let i = 0; i < 9; i++) bulb(t.x + Math.cos(i * 0.7) * 1.45, t.y + Math.sin(i * 0.7) * 1.45, 2.2 + (i % 3) * 0.9);
+  // doors
+  for (const q of BUILDINGS) {
+    const ew = q.facing === 'e' || q.facing === 'w';
+    const yaw = q.facing === 'n' ? Math.PI / 2 : q.facing === 's' ? -Math.PI / 2 : q.facing === 'e' ? 0 : Math.PI;
+    const nx = Math.cos(yaw), ny = Math.sin(yaw); // out of the door
+    const tx = -ny, ty = nx; // along the wall
+    const wx = q.door.x - nx * 1.1, wy = q.door.y - ny * 1.1; // the wall at the door
+    // a wreath over the door
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2;
+      solid.box(wx + nx * 0.12 + tx * Math.cos(ang) * 0.5, wy + ny * 0.12 + ty * Math.cos(ang) * 0.5, 2.9 + Math.sin(ang) * 0.5, 0.2, 0.2, 0.2, i % 3 === 0 ? B : GREEN);
+    }
+    solid.box(wx + nx * 0.2, wy + ny * 0.2, 2.4, 0.3, 0.3, 0.3, A);
+    // lights along the top of the door
+    for (let i = -3; i <= 3; i++) bulb(wx + nx * 0.2 + tx * i * 0.5, wy + ny * 0.2 + ty * i * 0.5, 3.55);
+    for (const sd of [-1, 1]) themeProp(solid, th.prop, q.door.x + tx * sd * 2.1, q.door.y + ty * sd * 2.1, 0, A, B, GREEN, WHITE);
+    if (saleIds.has(q.id)) {
+      const sw = 4.2;
+      const sx = ew ? 0.16 : sw, sy = ew ? sw : 0.16;
+      const cx = wx + nx * 0.25, cy = wy + ny * 0.25;
+      solid.box(cx, cy, 4.6, sx, sy, 1.15, hex(0xd8202a));
+      for (let i = -1; i <= 1; i++) solid.box(cx + nx * 0.1 + tx * i * 1.1, cy + ny * 0.1 + ty * i * 1.1, 4.6, ew ? 0.1 : 0.7, ew ? 0.7 : 0.1, 0.6, WHITE);
+      solid.box(cx + nx * 0.12 - tx * 1.9, cy + ny * 0.12 - ty * 1.9, 4.6, 0.3, 0.3, 0.3, hex(0xffd23a));
+      solid.box(cx + nx * 0.12 + tx * 1.9, cy + ny * 0.12 + ty * 1.9, 4.6, 0.3, 0.3, 0.3, hex(0xffd23a));
+    }
+  }
+  return { solid: solid.build(), lightsA: la.build(), lightsB: lb.build() };
+}
+
+function themeProp(b: MeshBuilder, prop: Theme['prop'], x: number, y: number, z: number, A: RGB, B: RGB, GREEN: RGB, WHITE: RGB): void {
+  if (prop === 'present') {
+    b.box(x, y, z + 0.3, 0.7, 0.7, 0.6, A);
+    b.box(x, y, z + 0.3, 0.74, 0.14, 0.64, WHITE);
+    b.box(x, y, z + 0.3, 0.14, 0.74, 0.64, WHITE);
+    b.box(x + 0.3, y + 0.3, z + 0.95, 0.5, 0.5, 0.5, B);
+    b.box(x + 0.3, y + 0.3, z + 0.95, 0.54, 0.1, 0.54, WHITE);
+  } else if (prop === 'pumpkin') {
+    b.ellipsoid([x, y, z + 0.4], 0.5, 0.5, 0.4, 10, 7, (nz) => [A[0] * (0.8 + 0.25 * nz), A[1] * (0.8 + 0.25 * nz), A[2] * (0.8 + 0.25 * nz)]);
+    b.cylinderZ(x, y, z + 0.75, 0.07, 0.25, 6, GREEN);
+  } else if (prop === 'heart') {
+    b.cylinderZ(x, y, z, 0.03, 0.9, 5, WHITE);
+    for (const sx of [-0.18, 0.18]) b.ellipsoid([x + sx, y, z + 1.3], 0.2, 0.15, 0.22, 8, 6, () => A);
+    b.ellipsoid([x, y, z + 1.15], 0.22, 0.15, 0.25, 8, 6, () => A);
+  } else if (prop === 'star') {
+    b.cylinderZ(x, y, z, 0.05, 1.3, 5, B);
+    b.ellipsoid([x, y, z + 1.45], 0.3, 0.3, 0.3, 8, 6, () => A);
+    for (let i = 0; i < 4; i++) {
+      b.setTransform(mat4Multiply(mat4Translation(x, y, z + 1.45), mat4RotationY((i * Math.PI) / 4)));
+      b.box(0, 0, 0, 1.0, 0.08, 0.08, A);
+    }
+    b.setTransform(null);
+  } else if (prop === 'flag') {
+    b.cylinderZ(x, y, z, 0.05, 2.2, 5, B);
+    b.box(x + 0.45, y, z + 1.9, 0.9, 0.05, 0.55, A);
+    b.box(x + 0.45, y, z + 1.78, 0.9, 0.06, 0.12, WHITE);
+  } else if (prop === 'bloom') {
+    b.cylinderZ(x, y, z, 0.3, 0.4, 8, A);
+    for (let i = 0; i < 5; i++) b.ellipsoid([x + Math.cos(i * 1.26) * 0.2, y + Math.sin(i * 1.26) * 0.2, z + 0.55 + (i % 2) * 0.1], 0.14, 0.14, 0.14, 6, 5, () => (i % 2 ? B : WHITE));
+  } else {
+    b.cylinderZ(x, y, z, 0.04, 1.3, 5, GREEN);
+    b.ellipsoid([x, y, z + 1.4], 0.32, 0.12, 0.32, 8, 6, () => A);
+  }
 }

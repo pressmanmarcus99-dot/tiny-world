@@ -1,7 +1,8 @@
 // Holiday store deals: on a holiday (calendar.ts) the shops mark their goods down. The prices live in a few static catalogues (shop and
 // restaurant menus, takeout, the city shops, clothes, furniture); this keeps each item's normal price and sets today's price on it, so every
 // place that reads `price` (carts, bills, delivery, the phone store) is automatically right. Client side: no server prices exist.
-import { ARCHES } from './places';
+import { ARCHES, archIdFor } from './places';
+import { BUILDINGS } from './city';
 import { FOODS, FURNITURE } from './catalog';
 import { MENUS } from './scape';
 import { BOTTOMS, GLASSES, HATS, SHOES, TOPS } from './wardrobe';
@@ -45,4 +46,28 @@ export function applyHolidayPrices(nowMs: number): { changed: boolean; holiday: 
   for (const l of [TOPS, BOTTOMS, HATS, GLASSES, SHOES]) reprice(l, nowMs, false);
   reprice(FURNITURE as unknown as Priced[], nowMs, false);
   return { changed: true, holiday: h };
+}
+
+/** The biggest mark-down (0..1) among what a building sells today: 0 when nothing in it is on sale. */
+export function buildingSale(b: { kind: string; arch?: string; id: string; label: string }, nowMs: number): number {
+  const h = dateAt(nowMs).holiday;
+  if (!h) return 0;
+  const id = archIdFor(b as never);
+  const a = id ? ARCHES[id] : null;
+  if (a) {
+    let best = 0;
+    for (const o of a.offers) {
+      const n = base.get(o) ?? o.price;
+      if (n > 0 && o.price < n) best = Math.max(best, 1 - o.price / n);
+    }
+    return best;
+  }
+  if ((b.kind === 'shop' || b.kind === 'store') && h.sale.includes('all')) return h.off;
+  return 0;
+}
+/** Ids of every building with something on sale today. */
+export function saleBuildingIds(nowMs: number): Set<string> {
+  const out = new Set<string>();
+  for (const b of BUILDINGS) if (buildingSale(b, nowMs) > 0) out.add(b.id);
+  return out;
 }

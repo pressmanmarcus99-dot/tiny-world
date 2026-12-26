@@ -48,6 +48,20 @@ const cal = await p.evaluate(() => document.querySelector('.cal-grid')?.children
 ok(cal === 7 + 14, 'calendar grid has 14 days under 7 weekday heads: ' + cal);
 ok(await p.evaluate(() => !!document.querySelector('.cal-d.today.hol')), 'today is highlighted as a holiday');
 await p.screenshot({ path: join(root, 'e2e-out', 'season-calendar-app.png') });
+// decorations and sale signs at a shop door on the holiday
+const door = await p.evaluate(() => { const w = window.__f1.watch; w.openTown(); const d = w.decorNow(); return d && d.doors[0] ? { ...d.doors[0], n: d.doors.length } : null; });
+ok(door && door.n >= 5, 'several shops have a sale today: ' + JSON.stringify(door));
+if (door) {
+  await p.evaluate((d) => { const w = window.__f1.watch; w.walker.x = d.x + Math.cos(d.yaw) * 1.5; w.walker.y = d.y + Math.sin(d.yaw) * 1.5; w.walker.yaw = d.yaw + Math.PI; }, door);
+  await p.waitForTimeout(1500);
+  await p.screenshot({ path: join(root, 'e2e-out', 'holiday-winter-shop.png') });
+  const prompt = await p.evaluate(() => String(window.__f1.watch.prompt));
+  ok(/% off today/.test(prompt), 'the door prompt mentions the sale');
+}
+// Halloween (October 14th = calendar day 131 + 13 - 154)
+await p.evaluate((t) => { const w = window.__f1.watch; w.world.clockOffset = t - Date.now(); }, CAL + (9 * 14 + 13 - 154) * DAY + 19 * 60000);
+await p.waitForTimeout(1500);
+await p.screenshot({ path: join(root, 'e2e-out', 'holiday-halloween.png') });
 ok(errs.length === 0, 'no page errors ' + errs.slice(0, 3).join('|'));
 console.log(`seasons e2e: ${pass} pass, ${fail} fail`);
 await browser.close(); server.kill();

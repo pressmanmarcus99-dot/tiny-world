@@ -1,5 +1,5 @@
 export interface WalkInput {
-  /** -1..1 (back..forward), strafe -1..1 (left..right), turn -1..1 (turn left..right) in radians-per-second units of TURN_RATE. */
+  /** -1..1 (back..forward), strafe -1..1 (left..right), turn -1..1 (turn right..left, since yaw grows counter-clockwise: the caller sends Left as +1) in radians-per-second units of TURN_RATE. */
   forward: number;
   strafe: number;
   turn: number;

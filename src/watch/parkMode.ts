@@ -15,7 +15,7 @@ import {
 } from './parkGames';
 import { SeasonFx } from './seasonFx';
 import type { Season } from './calendar';
-import { ballMesh, batMesh, buildPark, discMesh, ringMesh, scoreboardMesh } from './parkScene';
+import { armMesh, ballMesh, batMesh, buildPark, discMesh, ringMesh, scoreboardMesh } from './parkScene';
 
 type PanelSpec = { id: string; title: string; lines: string[]; side?: boolean; buttons: Array<{ id: string; label: string; cls?: 'go' | 'warn'; disabled?: boolean }> };
 
@@ -44,7 +44,7 @@ interface Sm {
   pose: Pose;
   seen: number;
 }
-type Anim = { kind: 'throw' | 'catch' | 'swing' | 'cheer' | 'hit' | 'miss'; t: number };
+type Anim = { kind: 'throw' | 'catch' | 'swing' | 'cheer' | 'hit' | 'miss' | 'block'; t: number };
 type Snap = Record<string, any>;
 
 const FOLLOW = 6.4;
@@ -77,7 +77,7 @@ export class ParkClient {
   private banner = '';
   private box: HTMLElement | null = null;
   private power: HTMLElement | null = null;
-  private meshes: { scene: GpuMesh; balls: Record<BallKind, GpuMesh>; bat: GpuMesh; ringA: GpuMesh; ringB: GpuMesh; mark: GpuMesh; shadow: GpuMesh; boards: Map<string, GpuMesh> } | null = null;
+  private meshes: { scene: GpuMesh; balls: Record<BallKind, GpuMesh>; bat: GpuMesh; arm: GpuMesh; ringA: GpuMesh; ringB: GpuMesh; mark: GpuMesh; shadow: GpuMesh; boards: Map<string, GpuMesh> } | null = null;
   private audio: AudioContext | null = null;
   private fx = new SeasonFx();
   private sceneSeason: Season | null = null;
@@ -178,6 +178,22 @@ export class ParkClient {
       else this.noBall();
       return true;
     }
+    if (code === 'KeyZ') {
+      const held = this.holding();
+      if (this.mySport() === 'football') this.ctx.net.sendPark({ a: 'act', mode: 'footballAction' });
+      else if (this.mySport() === 'baseball' || Math.hypot(this.ctx.walker.x - BATTER_BOX.x, this.ctx.walker.y - BATTER_BOX.y) < 3.2) this.ctx.net.sendPark({ a: 'act', mode: 'pull' });
+      else if (held?.k === 'basket') this.ctx.net.sendPark({ a: 'act', mode: 'jumpShoot', power: .58 });
+      else this.ctx.net.sendPark({ a: 'act', mode: 'jumpBlock' });
+      return true;
+    }
+    if (code === 'KeyV') { if (this.mySport() === 'football') this.ctx.net.sendPark({ a: 'act', mode: 'fieldGoal' }); return this.mySport() === 'football'; }
+    if (code === 'KeyB') { if (this.mySport() === 'football') this.ctx.net.sendPark({ a: 'act', mode: 'punt' }); return this.mySport() === 'football'; }
+    if (code === 'KeyX') {
+      if (this.mySport() === 'football') this.ctx.net.sendPark({ a: 'act', mode: 'block' });
+      else if (this.mySport() === 'basket' && !this.holding()) this.ctx.net.sendPark({ a: 'act', mode: 'jumpBlock' });
+      else this.ctx.net.sendPark({ a: 'act', mode: 'opposite' });
+      return true;
+    }
     return false;
   }
   onKeyUp(code: string): void {
@@ -264,7 +280,17 @@ export class ParkClient {
   interact(): void {
     const k = this.kioskNear();
     if (k) return this.openBoard(k);
-    this.ctx.toast('Walk up to a scoreboard to join a game. Anywhere else: pick up a ball and throw it to someone.', 2600);
+    if (this.samNear()) {
+      const agreed = (this.snap?.sam ?? []) as number[];
+      const active = agreed.includes(this.me);
+      this.ctx.panel({ id: 'pk:sam', title: 'Sam · Riverside Park', lines: [active ? 'You and Sam are playing catch.' : 'Sam is relaxing by the lawn. Want to play catch with him?'], buttons: active ? [{ id: 'stop', label: 'Stop playing', cls: 'warn' }, { id: 'close', label: 'Close' }] : [{ id: 'yes', label: 'Yes, let’s play catch!', cls: 'go' }, { id: 'no', label: 'No thanks' }] });
+      return;
+    }
+    this.ctx.toast('Walk up to Sam to play catch, or visit a scoreboard to join a game.', 2600);
+  }
+  private samNear(): boolean {
+    const sam = this.bots.get(-1); if (!sam) return false;
+    return Math.hypot(this.ctx.walker.x - sam.x, this.ctx.walker.y - sam.y) < 3.2;
   }
   private kioskNear(): Sport | null {
     const wk = this.ctx.walker;
@@ -316,9 +342,9 @@ export class ParkClient {
   }
 
   private rulesFor(s: Sport): string[] {
-    if (s === 'football') return ['Two teams, four downs to gain 10+ metres. Hold Space to charge a pass and release; Q is a quick pass. Run the ball in for a touchdown (6 points). A tag ends the play. First to 21, or most points when the 6:00 clock runs out.'];
-    if (s === 'baseball') return ['Fielding team: the pitcher throws from the mound (Space), the rest field and tag runners or force them out. Batter: stand at the plate and press Space to swing as the ball arrives. Three innings, three outs each half.'];
-    return ['Dribble to move; hold Space to charge a shot (release in the middle of the bar for the best aim), Q to pass. Inside the arc 2 points, outside 3. Walk into a ball carrier and press Space to steal. First to 11, or most points at 5:00.'];
+    if (s === 'football') return ['Coin toss starts the game. Four downs to gain 10 yards. Space throws; Q quick pass. Z tackles on defense or dives with the ball. X blocks a pass (avoid contact with the receiver: pass interference). V attempts a field goal; B punts. Touchdowns are 6, field goals 3, safeties 2; touchdowns lead to a 2-point try. First to 21 or most points at 6:00.'];
+    if (s === 'baseball') return ['Fielding team: pitcher throws from the mound (Space); fielders tag runners or force them out. Batter: Space for a standard swing, Z to pull, X for opposite field. Shorter hits reward precise timing with more power. Three innings, three outs each half.'];
+    return ['Dribble to move; Space for a set shot, Z for a jump shot, Q to pass. X or Z near a shooter to contest/block. Inside the arc 2 points, outside 3. First to 11, or most points at 5:00.'];
   }
 
   openBoard(s: Sport): void {
@@ -333,7 +359,7 @@ export class ParkClient {
     const roster = (this.snap.roster?.[s] ?? []) as Array<[number, Team]>;
     const names = this.names();
     const mine = this.myTeam(s);
-    const key = JSON.stringify([g, roster, mine]);
+    const key = JSON.stringify([g, roster, mine, this.snap.botFill?.[s]]);
     if (key === this.panelKey) return;
     this.panelKey = key;
     const list = (t: Team): string => {
@@ -354,11 +380,16 @@ export class ParkClient {
         ...(mine ? [{ id: 'leave', label: 'Leave team' }] : []),
         { id: 'start', label: g.st === 'over' ? 'Play again' : 'Start game', cls: 'go' as const, disabled: !both || !lobby },
         ...(mine ? [{ id: 'reset', label: 'New game', cls: 'warn' as const }] : []),
+        { id: 'bots', label: this.snap.botFill?.[s] ? '✓ Bot fill enabled · Turn off' : 'Add computer players (bot fill)', disabled: !lobby },
         { id: 'close', label: 'Close' },
       ],
     });
   }
   onPanel(kind: string, id: string): void {
+    if (kind === 'pk:sam') {
+      if (id === 'yes' || id === 'stop' || id === 'no') this.ctx.net.sendPark({ a: 'sam', choice: id });
+      this.ctx.closePanel(); return;
+    }
     const s = kind.slice(3) as Sport;
     if (!SPORTS.includes(s)) return;
     const net = this.ctx.net;
@@ -368,6 +399,7 @@ export class ParkClient {
       // a game starts with everyone on a team standing where they are; make sure a fresh game begins from lobby/over
       net.sendPark({ a: 'start', sport: s });
     } else if (id === 'reset') net.sendPark({ a: 'reset', sport: s });
+    else if (id === 'bots') net.sendPark({ a: 'botFill', sport: s, enabled: !this.snap?.botFill?.[s] });
   }
 
   // ------------------------------------------------------------------ per frame
@@ -422,8 +454,9 @@ export class ParkClient {
     else if (this.charge) this.prompt = 'Release SPACE to throw';
     else if (h) this.prompt = h.k === 'basket' ? 'Hold SPACE to shoot (release mid-bar) · Q pass' : h.k === 'baseball' ? 'Hold SPACE to throw / pitch · Q quick throw' : 'Hold SPACE to throw · Q quick pass';
     else if (k) this.prompt = `E · ${SPORT_NAME[k]} scoreboard (join a team)`;
+    else if (this.samNear()) this.prompt = 'E · Talk to Sam · Play catch';
     else if (b) this.prompt = 'F · sit on the bench';
-    else this.prompt = '';
+    else this.prompt = 'Z · tackle / dive / pull swing  ·  X · block / opposite-field swing  ·  V field goal  ·  B punt';
   }
 
   private ingest(now: number): void {
@@ -505,6 +538,11 @@ export class ParkClient {
       case 'swing':
         this.anim.set(id, { kind: 'swing', t: 0 });
         this.tone(260, 0.14, 'sawtooth', v, 90);
+        break;
+      case 'blockAttempt':
+      case 'block':
+        this.anim.set(id, { kind: 'block', t: 0 });
+        this.tone(420, 0.1, 'square', v * 1.8, 160);
         break;
       case 'hit':
         this.anim.set(id, { kind: 'hit', t: 0 });
@@ -676,6 +714,7 @@ export class ParkClient {
         scene: r.createMesh(buildPark(season)),
         balls: { catch: r.createMesh(ballMesh('catch')), football: r.createMesh(ballMesh('football')), baseball: r.createMesh(ballMesh('baseball')), basket: r.createMesh(ballMesh('basket')) },
         bat: r.createMesh(batMesh()),
+        arm: r.createMesh(armMesh()),
         ringA: r.createMesh(ringMesh(hex(TEAM_COLOR.A))),
         ringB: r.createMesh(ringMesh(hex(TEAM_COLOR.B))),
         mark: r.createMesh(ringMesh(hex(0xffe14a))),
@@ -766,6 +805,7 @@ export class ParkClient {
         else if (an.kind === 'cheer') z += Math.abs(Math.sin(u * 14)) * 0.25 * Math.max(0, 1 - u);
         else if (an.kind === 'swing') pitch = Math.sin(Math.min(1, u / 0.4) * Math.PI) * 0.18;
         else if (an.kind === 'hit') pitch = 0.1;
+        else if (an.kind === 'block') pitch = -Math.sin(Math.min(1, u / 0.28) * Math.PI) * 0.28;
         else if (an.kind === 'miss') pitch = 0.2 * Math.sin(Math.min(1, u / 0.4) * Math.PI);
       }
       const t = roster.get(id);
@@ -773,6 +813,10 @@ export class ParkClient {
       const mat = mat4Multiply(mat4Multiply(mat4Translation(x, y, z), mat4RotationZ(yaw)), mat4RotationY(pitch));
       if (you) this.ctx.drawYou(mat, pose);
       else r.draw(this.ctx.avatarMesh(color, pose, id), mat, { spec: 0.1 });
+      if (an?.kind === 'block' && an.t < 0.42) {
+        const reach = Math.sin(Math.min(1, an.t / 0.28) * Math.PI) * 0.28;
+        r.draw(m.arm, mat4Multiply(mat4Translation(x + Math.cos(yaw) * reach, y + Math.sin(yaw) * reach, 0), mat4RotationZ(yaw)));
+      }
       if (an?.kind === 'swing') {
         const sw = -1.6 + Math.min(1, an.t / 0.4) * 3.2;
         r.draw(m.bat, mat4Multiply(mat4Translation(x, y, 1.05), mat4RotationZ(yaw + sw)));

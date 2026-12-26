@@ -21,6 +21,7 @@ import { Cinema3D } from './cinema3d';
 import { CINEMA_SEQUENCES } from './cinemaSequences';
 import { CINEMA_FEATURES } from './cinemaFeatureSequences';
 import type { Building } from './city';
+import { normalPrice } from './holidayShop';
 import type { WorldClient } from '../net/worldClient';
 
 type PanelSpec = { id: string; title: string; lines: string[]; side?: boolean; tabs?: Array<{ id: string; label: string; on?: boolean }>; cards?: Array<{ id: string; label: string; sub?: string; on?: boolean }>; buttons: Array<{ id: string; label: string; cls?: 'go' | 'warn'; disabled?: boolean }> };
@@ -114,6 +115,11 @@ interface Dine {
 type Me = { mode: 'walk' } | { mode: 'sit'; seat: { x: number; y: number; yaw: number }; kind: 'eat' | 'wait' | 'chair' | 'film' | 'read' | 'free' } | { mode: 'run'; left: number } | { mode: 'laundry' };
 
 const SPEED = 2.1;
+/** A price, with the normal price crossed out when it is on sale. */
+const salePrice = (o: { price: number }): string => {
+  const n = normalPrice(o, o.price);
+  return n > o.price ? `🏷 ${money(o.price)} (was ${money(n)})` : money(o.price);
+};
 const UNI = [0xe8e8e8, 0xd9481f, 0x2a6aa0, 0x2a8a5a];
 const money = (n: number): string => `$${(Math.round(n * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0 })}`;
 
@@ -809,7 +815,7 @@ export class PlaceClient {
     const a = this.arch;
     const w = this.byRole('waiter', 0)!;
     const tabs = COURSE_ORDER.map((c) => ({ id: `tab:${c}`, label: `${COURSE_NAME[c]}${d.cart.some((o) => o.course === c) ? ' •' : ''}`, on: d.tab === c }));
-    const cards = a.offers.filter((o) => o.course === d.tab).map((o) => ({ id: `add:${o.id}`, label: o.name, sub: money(o.price), on: d.cart.some((c) => c.id === o.id) }));
+    const cards = a.offers.filter((o) => o.course === d.tab).map((o) => ({ id: `add:${o.id}`, label: o.name, sub: salePrice(o), on: d.cart.some((c) => c.id === o.id) }));
     const tab = total(d.ordered) + total(d.cart);
     const lines = [w.sayT > 0 && w.say ? `${w.name}: "${w.say}"` : `${w.name}: "What can I get you?"`, d.cart.length ? `Your order so far: ${d.cart.map((c) => c.name).join(', ')}.` : 'Tap a dish to add it, tap again to remove it.', `Tab so far ${money(tab)} (you pay when you ask for the bill).`];
     const ordered = d.ordered.length > 0;
@@ -1265,7 +1271,7 @@ export class PlaceClient {
     const h = this.clerkNpc;
     const quick = a.flow === 'quick';
     const retail = a.flow === 'retail';
-    const cards = a.offers.map((o) => ({ id: `add:${o.id}`, label: o.name, sub: `${money(o.price)}${o.fill > 0 ? ` · fills ${o.fill}%` : ''}`, on: this.cart.some((c) => c.id === o.id) }));
+    const cards = a.offers.map((o) => ({ id: `add:${o.id}`, label: o.name, sub: `${salePrice(o)}${o.fill > 0 ? ` · fills ${o.fill}%` : ''}`, on: this.cart.some((c) => c.id === o.id) }));
     const lines = [retail ? `${h.name}: "Everything is on the shelves. These are the most popular."` : `${h.name}: "What can I get you?"`, this.cart.length ? `You have: ${this.cart.map((c) => c.name).join(', ')}  =  ${money(total(this.cart))}` : quick ? 'Tap an item to add it. Tap again to take it off.' : 'Tap to add.'];
     const act = a.offers[0]?.act;
     this.ctx.panel({
