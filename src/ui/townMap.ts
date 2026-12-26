@@ -96,8 +96,21 @@ export class TownMap {
     const worldX = (px - ox) / scale;
     const worldY = (oy - py) / scale;
     const building = [...BUILDINGS].reverse().find(q => worldX >= q.x0 && worldX <= q.x1 && worldY >= q.y0 && worldY <= q.y1);
-    if (!building) { this.tooltip.style.display = 'none'; return; }
-    this.tooltip.textContent = building.label;
+    let label = building?.label;
+    if (!label) {
+      for (const road of ROADS) {
+        for (let i = 1; i < road.line.length; i++) {
+          const [ax, ay] = road.line[i - 1], [bx, by] = road.line[i];
+          const dx = bx - ax, dy = by - ay;
+          const t = Math.max(0, Math.min(1, ((worldX - ax) * dx + (worldY - ay) * dy) / (dx * dx + dy * dy || 1)));
+          const distance = Math.hypot(worldX - (ax + t * dx), worldY - (ay + t * dy));
+          if (distance <= Math.max(road.w * 0.55, 5)) { label = road.name; break; }
+        }
+        if (label) break;
+      }
+    }
+    if (!label) { this.tooltip.style.display = 'none'; return; }
+    this.tooltip.textContent = label;
     this.tooltip.style.left = `${event.clientX + 14}px`;
     this.tooltip.style.top = `${event.clientY + 14}px`;
     this.tooltip.style.display = 'block';
@@ -137,8 +150,6 @@ export class TownMap {
       road.line.forEach(([x,y], i) => { const p = pt(x,y); if (i===0) ctx.moveTo(p[0],p[1]); else ctx.lineTo(p[0],p[1]); });
       ctx.strokeStyle = '#4b5357'; ctx.lineWidth = Math.max(detailed ? 6 : 3, road.w * scale * .62); ctx.stroke();
       if (detailed) {
-        const mid = road.line[Math.floor(road.line.length/2)];
-        const p = pt(mid[0],mid[1]);
       }
     }
     // Waterfront/bay silhouette and piers, based on the harbour area.
