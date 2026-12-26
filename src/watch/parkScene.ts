@@ -1,8 +1,12 @@
 // Riverside Park: the scenery (built once as one mesh), the scoreboards (7-segment digits, rebuilt when the score changes) and the balls.
 import { MeshBuilder, hex, type MeshData, type RGB, scaleRGB } from '../engine/mesh';
+import { SEASON_PAL, leafColors, pineColors } from './seasonFx';
+import type { Season } from './calendar';
 import { BASES, BENCHES, BOARD_X, COURT, COURT_C, DIA, FOOT, GATE, HOOPS, KIOSKS, MOUND, PARK, POND, RIM_R, RIM_Z, TREES, TEAM_COLOR, type BallKind, type Sport } from './parkGames';
 
-const grass: RGB = hex(0x5fa845);
+let grass: RGB = hex(0x5fa845);
+let LEAVES: RGB[] = leafColors('summer');
+let PINES: RGB[] = pineColors('summer');
 const white: RGB = hex(0xf4f4ee);
 
 function strip(b: MeshBuilder, x0: number, y0: number, x1: number, y1: number, w: number, z: number, c: RGB): void {
@@ -28,9 +32,10 @@ function outline(b: MeshBuilder, x0: number, y0: number, x1: number, y1: number,
 }
 
 function tree(b: MeshBuilder, x: number, y: number, s: number, k: number): void {
-  const leaf = [hex(0x2f7a35), hex(0x3d8f3f), hex(0x4a9a3a), hex(0x2a6a3a), hex(0x88a032)][k % 5];
+  const pine = k % 3 === 0;
+  const leaf = pine ? PINES[k % PINES.length] : LEAVES[k % LEAVES.length];
   b.cylinderZ(x, y, 0, 0.26 * s, 2.3 * s, 8, hex(0x6a4a2a));
-  if (k % 3 === 0) {
+  if (pine) {
     for (let i = 0; i < 3; i++) b.cone(x, y, (1.4 + i * 1.3) * s, (2.0 - i * 0.55) * s, 2.3 * s, 9, i % 2 ? scaleRGB(leaf, 0.9) : leaf); // a pine
   } else {
     b.ellipsoid([x, y, 3.6 * s], 1.9 * s, 1.9 * s, 1.7 * s, 10, 7, (nz) => scaleRGB(leaf, 0.82 + 0.25 * nz));
@@ -179,10 +184,14 @@ function court(b: MeshBuilder): void {
 }
 
 /** The scenery, in one mesh. */
-export function buildPark(): MeshData {
+export function buildPark(season: Season = 'summer'): MeshData {
   const b = new MeshBuilder();
+  const pal = SEASON_PAL[season];
+  grass = hex(season === 'summer' ? 0x5fa845 : pal.grass);
+  LEAVES = leafColors(season);
+  PINES = pineColors(season);
   // the lawn, and the wider country beyond the park wall
-  rect(b, PARK.x0 - 60, PARK.y0 - 60, PARK.x1 + 60, PARK.y1 + 60, -0.02, hex(0x6a9a4a));
+  rect(b, PARK.x0 - 60, PARK.y0 - 60, PARK.x1 + 60, PARK.y1 + 60, -0.02, hex(season === 'summer' ? 0x6a9a4a : pal.grass));
   rect(b, PARK.x0, PARK.y0, PARK.x1, PARK.y1, 0, grass);
   // gravel paths: the entrance, the long spine and the two cross walks
   const path = hex(0xd8c9a2);

@@ -46,6 +46,9 @@ import { MIN_STAKE } from './odds';
 import { lotFits, outYawOf } from './city';
 import { PlaceClient } from './placeMode';
 import { ParkClient } from './parkMode';
+import { dateAt, type Season } from './calendar';
+import { applyHolidayPrices } from './holidayShop';
+import { SEASON_PAL, SeasonFx } from './seasonFx';
 import { propMesh } from './placeScene';
 import { archIdFor } from './places';
 import { CarRadio, nextSong, songOf } from '../audio/carRadio';
@@ -158,6 +161,8 @@ export class WatchMode {
   /** The stadium lobby's Race button: leave Watch mode for the race setup screen. */
   onRace: () => void = () => {};
   private npcs = new Crowd();
+  private townSeason: Season | null = null;
+  private townFx = new SeasonFx();
   private townMesh: { town: GpuMesh; houses: Map<string, GpuMesh>; glow: GpuMesh } | null = null;
   private towers = new Map<number, GpuMesh>();
   /** Where you reappear in town after leaving a building. */
@@ -443,6 +448,8 @@ export class WatchMode {
     this.bagApp.onGift = (key, phone, note) => {
       if (!this.wallet.data.bag[key] || !phone) return phone ? 'You do not have that any more.' : 'Pick a friend or type a number first.';
       if (this.world.status !== 'online' && this.world.status !== 'local') return 'Gifts need the online world.';
+      const hol = dateAt(this.clockNow()).holiday;
+      if (hol && !note.trim()) note = `${hol.icon} Happy ${hol.name}!`.slice(0, 80);
       const e = this.wallet.queueGift(key, phone, note);
       if (!e) return 'You cannot send that right now.';
       this.sendOut(e);
@@ -576,6 +583,7 @@ export class WatchMode {
       get net() {
         return self.world;
       },
+      season: () => this.seasonNow(),
       others: () => (this.world.crowdPlace === 'park' ? this.world.crowd.map((p) => ({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pose: p.pose === 'sit' ? ('sit' as const) : ('stand' as const) })) : []),
     });
     this.arena = new ArenaClient({ game, world: this.world, avatarMesh: (c, p, i) => this.avatarMesh(c, p, i), hud: ui.arenaHud, setTags: (t) => ui.setTags(t) });
@@ -941,6 +949,17 @@ export class WatchMode {
     return '';
   }
 
+  /** Holiday deals: set today's shop prices, and say so when a holiday begins. */
+  private tickHoliday(): void {
+    const r = applyHolidayPrices(this.clockNow());
+    if (!r.changed) return;
+    if (r.holiday) {
+      const h = r.holiday;
+      this.ui.toast(`${h.icon} ${h.name}! ${h.blurb}`, 6000);
+    }
+    if (this.ui.phoneOpen) this.ui.phone.setTakeout(FOODS, this.wallet.money, this.takeout, this.clockNow());
+  }
+
   private tickSports(): void {
     const w = this.wallet;
     if (w.data.ticket && w.data.slips.some((x) => !x.result)) {
@@ -1204,9 +1223,20 @@ export class WatchMode {
     this.resetEnv();
   }
   /** Follow the game hour: sun, moon, stars, light and fog. Rooms and cabins keep a lamp-lit floor so they never go black. */
+  /** The season of the in-game calendar (see calendar.ts). */
+  seasonNow(): Season {
+    return dateAt(this.clockNow()).season;
+  }
+
   private applyDaylight(floor: number): void {
     this.base();
     const d = daylight(hourAt(this.clockNow()));
+    const pal = SEASON_PAL[this.seasonNow()];
+    const mulv = (a: V3, k: V3): V3 => [a[0] * k[0], a[1] * k[1], a[2] * k[2]];
+    d.sunColor = mulv(d.sunColor, pal.sun);
+    d.fogColor = mulv(d.fogColor, pal.fog);
+    d.skyAmbient = [d.skyAmbient[0] + pal.amb[0] * d.day, d.skyAmbient[1] + pal.amb[1] * d.day, d.skyAmbient[2] + pal.amb[2] * d.day];
+    d.groundAmbient = [d.groundAmbient[0] + pal.amb[0] * d.day * 0.6, d.groundAmbient[1] + pal.amb[1] * d.day * 0.6, d.groundAmbient[2] + pal.amb[2] * d.day * 0.6];
     const e = this.game.renderer.env;
     const l = floor > 0 ? lit(d, floor) : d;
     e.sunDir = d.lightDir;
@@ -3512,6 +3542,7 @@ export class WatchMode {
     if (this.sportsTimer > 1) {
       this.sportsTimer = 0;
       this.tickSports();
+      this.tickHoliday();
     }
     this.bnbTimer += dt;
     if (this.bnbTimer > 1) {
@@ -3687,7 +3718,13 @@ export class WatchMode {
   }
 
   private townMeshes(): { town: GpuMesh; houses: Map<string, GpuMesh>; glow: GpuMesh } {
-    if (!this.townMesh) this.townMesh = { town: this.game.renderer.createMesh(buildTown()), houses: new Map(), glow: this.game.renderer.createMesh(buildTownGlow()) };
+    const season = this.seasonNow();
+    if (this.townMesh && this.townSeason !== season) {
+      this.townMesh.town = this.game.renderer.createMesh(buildTown(season));
+      this.townSeason = season;
+    }
+    this.townSeason = season;
+    if (!this.townMesh) this.townMesh = { town: this.game.renderer.createMesh(buildTown(season)), houses: new Map(), glow: this.game.renderer.createMesh(buildTownGlow()) };
     return this.townMesh;
   }
 
@@ -3712,6 +3749,7 @@ export class WatchMode {
     g.drawSky(eye);
     const id = mat4Identity();
     r.draw(m.town, id, { doubleSided: true });
+    this.townFx.render(r, this.seasonNow(), eye, performance.now() / 1000);
     const dl = g.daylight;
     if (dl && dl.night > 0.08) r.draw(m.glow, id, { unlit: true, doubleSided: true, tint: [dl.night, dl.night * 0.82, dl.night * 0.45] });
     const fl = this.world.town.floors;

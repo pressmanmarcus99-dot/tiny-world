@@ -13,6 +13,8 @@ import {
   BALL_KINDS, BATTER_BOX, BENCHES, DIA, GATE, HOOPS, KIOSKS, MOUND, SPORTS, SPORT_NAME, TEAM_COLOR, TEAM_NAME, THREE, newBall, parkBlocked, stepBall,
   type Ball, type BallKind, type Sport, type Team,
 } from './parkGames';
+import { SeasonFx } from './seasonFx';
+import type { Season } from './calendar';
 import { ballMesh, batMesh, buildPark, discMesh, ringMesh, scoreboardMesh } from './parkScene';
 
 type PanelSpec = { id: string; title: string; lines: string[]; side?: boolean; buttons: Array<{ id: string; label: string; cls?: 'go' | 'warn'; disabled?: boolean }> };
@@ -31,6 +33,7 @@ export interface ParkCtx {
   setTags(tags: Array<{ x: number; y: number; text: string }>): void;
   others(): Array<{ id: number; name: string; x: number; y: number; z: number; yaw: number; pose: Pose }>;
   net: WorldClient;
+  season(): Season;
 }
 
 interface Sm {
@@ -76,6 +79,8 @@ export class ParkClient {
   private power: HTMLElement | null = null;
   private meshes: { scene: GpuMesh; balls: Record<BallKind, GpuMesh>; bat: GpuMesh; ringA: GpuMesh; ringB: GpuMesh; mark: GpuMesh; shadow: GpuMesh; boards: Map<string, GpuMesh> } | null = null;
   private audio: AudioContext | null = null;
+  private fx = new SeasonFx();
+  private sceneSeason: Season | null = null;
   private lastPos = new Map<number, { x: number; y: number; t: number }>();
   private vel = new Map<number, { vx: number; vy: number }>();
 
@@ -659,10 +664,16 @@ export class ParkClient {
 
   // ------------------------------------------------------------------ drawing
   private ensure(): NonNullable<ParkClient['meshes']> {
+    const season = this.ctx.season();
+    if (this.meshes && this.sceneSeason !== season) {
+      this.meshes.scene = this.ctx.game.renderer.createMesh(buildPark(season));
+      this.sceneSeason = season;
+    }
     if (!this.meshes) {
       const r = this.ctx.game.renderer;
+      this.sceneSeason = season;
       this.meshes = {
-        scene: r.createMesh(buildPark()),
+        scene: r.createMesh(buildPark(season)),
         balls: { catch: r.createMesh(ballMesh('catch')), football: r.createMesh(ballMesh('football')), baseball: r.createMesh(ballMesh('baseball')), basket: r.createMesh(ballMesh('basket')) },
         bat: r.createMesh(batMesh()),
         ringA: r.createMesh(ringMesh(hex(TEAM_COLOR.A))),
@@ -732,6 +743,7 @@ export class ParkClient {
       const gs = this.snap?.[s];
       r.draw(this.board(s, gs?.a ?? 0, gs?.b ?? 0), id4, { doubleSided: true });
     }
+    this.fx.render(r, this.ctx.season(), eye, this.t);
     const tags: Array<{ x: number; y: number; text: string }> = [];
     const lv = g.lastView;
     const cv = r.canvas;

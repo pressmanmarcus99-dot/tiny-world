@@ -1,5 +1,7 @@
 // A realistic phone: bezel, status bar, home screen with app icons, app screens and a home indicator.
 import { clockText, dayAt, dayPart, hourAt } from '../watch/gameClock';
+import { WEEKDAYS as CAL_WD } from '../watch/calendar';
+import { CAL_START, DAYS_PER_MONTH, HOLIDAYS, SEASON_ICON, SEASON_NAME, dateAt, dateText, shortDate, upcoming } from '../watch/calendar';
 // Generic design (no brand marks). Apps: Messages (conversation style texting), Bets, Takeout, Maps, Settings.
 
 export interface SmsView {
@@ -49,6 +51,8 @@ export const PHONE_CSS = `
 /* home screen */
 #w-phone .p-screen.home{background:linear-gradient(160deg,#2b5876 0%,#4e4376 55%,#c26a7a 120%);color:#fff}
 #w-phone .p-clock{text-align:center;margin:12px 0 6px;font-size:54px;font-weight:300;letter-spacing:-1px;line-height:1}
+#w-phone .p-holiday{text-align:center;margin:-10px 14px 14px;padding:5px 10px;border-radius:12px;background:#ffffff26;font-size:12px;font-weight:600}#w-phone .p-holiday.hidden{display:none}
+#w-phone .cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:8px 0}#w-phone .cal-grid b{font-size:10px;text-align:center;opacity:.6}#w-phone .cal-d{text-align:center;padding:6px 0;border-radius:8px;background:#0000000d;font-size:13px}#w-phone .cal-d.today{background:#1e7fe0;color:#fff;font-weight:700}#w-phone .cal-d.hol{outline:2px solid #e0a020}#w-phone .cal-d small{display:block;font-size:9px;line-height:1}
 #w-phone .p-date{text-align:center;font-size:13px;opacity:.85;margin-bottom:18px}
 #w-phone .p-ad{margin:14px 14px 0;padding:7px 9px;border-radius:10px;background:#2b2108;border:1px solid #6b5416;color:#ffe9a8;font-size:11px;display:flex;flex-direction:column;gap:5px}
 #w-phone .p-ad button{align-self:flex-start}
@@ -208,7 +212,7 @@ export interface CareerModel {
   }>;
 }
 
-type View = 'home' | 'messages' | 'thread' | 'new' | 'bets' | 'food' | 'deliver' | 'bag' | 'maps' | 'bnb' | 'store' | 'sports' | 'career' | 'settings';
+type View = 'home' | 'messages' | 'thread' | 'new' | 'bets' | 'food' | 'deliver' | 'bag' | 'maps' | 'bnb' | 'store' | 'sports' | 'career' | 'settings' | 'calendar';
 
 /** Conversations: messages grouped by the other party's number. */
 export function conversations(inbox: ReadonlyArray<SmsView>, me: string): Array<{ with: string; last: SmsView; msgs: SmsView[] }> {
@@ -236,6 +240,9 @@ export class PhoneUi {
   // Home screen pieces
   private bigClock = el('div', 'p-clock');
   private bigDate = el('div', 'p-date');
+  private bigHoliday = el('div', 'p-holiday hidden');
+  private calBody = el('div', 'p-scroll p-page');
+  private calKey = '';
   private badge = el('span', 'p-badge hidden');
   // Messages
   private convList = el('div', 'p-scroll');
@@ -344,8 +351,30 @@ export class PhoneUi {
     const hour = hourAt(now);
     this.clock.textContent = clockText(hour).replace(/\s?[ap]m/i, '');
     this.bigClock.textContent = this.clock.textContent;
-    const wd = ['Thursday', 'Friday', 'Saturday', 'Sunday', 'Monday', 'Tuesday', 'Wednesday'][dayAt(now) % 7];
-    this.bigDate.textContent = `${wd} · ${clockText(hour).slice(-2)} · ${dayPart(hour)}`;
+    const d = dateAt(now);
+    this.bigDate.textContent = `${d.weekday} · ${shortDate(d)} · Year ${d.year} · ${SEASON_ICON[d.season]} ${SEASON_NAME[d.season]} · ${dayPart(hour)}`;
+    const hol = d.holiday ? `${d.holiday.icon} ${d.holiday.name} today. ${d.holiday.blurb}` : d.coming ? `${d.coming.holiday.icon} ${d.coming.holiday.name} ${d.coming.inDays === 1 ? 'is tomorrow' : `in ${d.coming.inDays} days`}` : '';
+    this.bigHoliday.textContent = hol;
+    this.bigHoliday.classList.toggle('hidden', !hol);
+    if (this.view === 'calendar') this.renderCalendar(now);
+  }
+
+  private renderCalendar(now: number): void {
+    const d = dateAt(now);
+    const key = `${d.n}`;
+    if (key === this.calKey) return;
+    this.calKey = key;
+    const n0 = d.n - (d.day - 1);
+    const base = dayAt(CAL_START);
+    const cells: string[] = [];
+    for (let i = 0; i < DAYS_PER_MONTH; i++) {
+      const wd = (((base + n0 + i) % 7) + 7) % 7;
+      const h = HOLIDAYS.find((x) => x.month === d.month && x.day === i + 1);
+      cells.push(`<div class="cal-d${i + 1 === d.day ? ' today' : ''}${h ? ' hol' : ''}" title="${h ? h.name : CAL_WD[wd]}">${i + 1}${h ? `<small>${h.icon}</small>` : ''}</div>`);
+    }
+    const heads = Array.from({ length: 7 }, (_, i) => `<b>${CAL_WD[(((dayAt(CAL_START) + n0 + i) % 7) + 7) % 7].slice(0, 3)}</b>`).join('');
+    const up = upcoming(now, 4).map((u) => `<div style="margin:6px 0">${u.holiday.icon} <b>${u.holiday.name}</b> · ${u.inDays === 0 ? 'today' : u.inDays === 1 ? 'tomorrow' : `in ${u.inDays} days`}<br><span style="opacity:.65;font-size:12px">${u.holiday.blurb}</span></div>`).join('');
+    this.calBody.innerHTML = `<div style="font-size:20px;font-weight:700">${SEASON_ICON[d.season]} ${d.monthName}</div><div style="opacity:.7;font-size:13px">${dateText(d)} · ${SEASON_NAME[d.season]} · ${d.weekday}</div><div class="cal-grid">${heads}${cells.join('')}</div><div style="font-weight:700;margin-top:10px">Coming up</div>${up}<div style="opacity:.55;font-size:11px;margin-top:10px">One game day is 24 real minutes. A month is 14 days, a year 168 days.</div>`;
   }
 
   private addView(v: View): HTMLElement {
@@ -370,6 +399,7 @@ export class PhoneUi {
       ['sports', 'Sports', '📺', 'linear-gradient(#4a6cf7,#1b2e8c)'],
       ['career', 'Jobs & Stocks', '📈', 'linear-gradient(#34c759,#0a7a2e)'],
       ['store', 'Store', '🛍️', 'linear-gradient(#b07cff,#6a35d8)'],
+      ['calendar', 'Calendar', '📅', 'linear-gradient(#ff7a7a,#e0302c)'],
       ['maps', 'Maps', '🗺️', 'linear-gradient(#5ac8fa,#1e7fe0)'],
       ['settings', 'Settings', '⚙️', 'linear-gradient(#9a9ea8,#5d616b)'],
     ];
@@ -383,7 +413,12 @@ export class PhoneUi {
       b.addEventListener('click', () => this.show(v));
       grid.append(b);
     }
-    home.append(this.bigClock, this.bigDate, grid, this.adBox);
+    home.append(this.bigClock, this.bigDate, this.bigHoliday, grid, this.adBox);
+    // ---- calendar
+    const cal = this.addView('calendar');
+    const calh = el('div', 'p-head');
+    calh.append(el('h3', '', 'Calendar'));
+    cal.append(calh, this.calBody);
     // ---- messages list
     const msgs = this.addView('messages');
     const head = el('div', 'p-head');
@@ -550,6 +585,10 @@ export class PhoneUi {
       this.toInput.value = '';
       this.newErr.textContent = '';
       window.setTimeout(() => this.toInput.focus(), 0);
+    }
+    if (v === 'calendar') {
+      this.calKey = '';
+      this.renderCalendar(this.nowFn());
     }
     if (v === 'maps') this.onDirectory();
     if (v === 'bnb') this.onBnb('refresh');

@@ -7,6 +7,8 @@ import { BUILDINGS, LOTS, ROADS, SIDEWALK, TOWER_SITE as SITE, TOWN_BOUNDS, TREE
 import { newPlan } from './catalog';
 import { WALL_H, allEdges, edgeKey, type Plan } from './plan';
 import { buildHomeShell } from './scenes';
+import { SEASON_PAL } from './seasonFx';
+import type { Season } from './calendar';
 
 const shade = (c: RGB, k: number): RGB => [c[0] * k, c[1] * k, c[2] * k];
 
@@ -237,10 +239,10 @@ function harborFront(b: MeshBuilder): void {
   }
 }
 
-export function buildTown(): MeshData {
+export function buildTown(season: Season = 'summer'): MeshData {
   const b = new MeshBuilder();
   const { x0, y0, x1, y1 } = TOWN_BOUNDS;
-  b.box((x0 + x1) / 2, (y0 + y1) / 2, -0.25, x1 - x0 + 60, y1 - y0 + 60, 0.5, hex(0x5e9a52)); // grass
+  b.box((x0 + x1) / 2, (y0 + y1) / 2, -0.25, x1 - x0 + 60, y1 - y0 + 60, 0.5, hex(SEASON_PAL[season].grass)); // grass
   harborFront(b);
   const asphalt = hex(0x42454c);
   const pave = hex(0xb4b0a6);
