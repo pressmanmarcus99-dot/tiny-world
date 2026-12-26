@@ -90,6 +90,7 @@ function setupLivescapeTitle(): void {
     });
   };
 
+  music.addEventListener('loadedmetadata', startFallback, { once: true });
   music.addEventListener('ended', finishMusic, { once: true });
   music.addEventListener('error', finishMusic, { once: true });
   music.addEventListener('timeupdate', () => {
