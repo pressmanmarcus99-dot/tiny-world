@@ -1,5 +1,6 @@
 // The panels of the three motor businesses: the new-car dealership, the used lot and the garage and fuel station. Each is a list of
 // lines and buttons; `motorAction` does what a button says. Plain data in, plain data out, so they can be tested without a browser.
+import { BAITS, MAX_BAG, RODS, SPECIES, fishLine, sellValue, speciesOf } from './fish';
 import { CAR_MODELS, COLORS, MAX_CARS, kindOf, askingPrice, fillCost, modelOf, newCar, repairCost, saleHours, saleReady, tradeInValue, unitPrice, usedToday, valueOf, type Car } from './cars';
 import type { Wallet } from './save';
 import { GLOWS, PAINTS, WHEEL_NAMES, modPrice, type ModKind } from './mods';
@@ -111,6 +112,7 @@ export function motorPanel(arch: string, title: string, ctx: MotorCtx): MotorPan
     };
   }
   if (arch === 'mods') return modPanel(title, ctx, status);
+  if (arch === 'tackle') return tacklePanel(title, ctx);
   const nearCur = !!cur && ctx.near(cur);
   const fill = cur ? fillCost(cur) : { units: 0, cost: 0 };
   const m = cur ? modelOf(cur.model) : undefined;
@@ -130,9 +132,54 @@ export function motorPanel(arch: string, title: string, ctx: MotorCtx): MotorPan
   };
 }
 
+function tacklePanel(title: string, ctx: MotorCtx): MotorPanel {
+  const { w } = ctx;
+  const d = w.data;
+  const bag = w.fishBag;
+  const worth = bag.reduce((a, f) => a + sellValue(f), 0);
+  const next = RODS[d.rod + 1];
+  const caught = Object.keys(d.dex).length;
+  return {
+    id: 'motor:tackle',
+    title: title.toUpperCase(),
+    lines: [
+      `Balance ${fmt(w.money)}  ·  rod: ${RODS[d.rod].name}  ·  bait: ${BAITS.map((b, i) => `${d.bait[i]} ${b.name.toLowerCase()}`).join(', ')}`,
+      `Fish bag ${bag.length}/${MAX_BAG}  ·  logbook ${caught}/${SPECIES.length} kinds`,
+      'Fish on the pier or promenade: stand at the water and press E. We buy fish that are a decent size; smaller ones go back in the water.',
+      ...bag.map((f) => `${fishLine(f)}${sellValue(f) ? `  ·  ${fmt(sellValue(f))}` : '  ·  too small to buy'}`),
+    ],
+    buttons: [
+      ...(worth > 0 ? [{ id: 'sellall', label: `SELL ALL FISH WE CAN TAKE  ·  ${fmt(worth)}`, cls: 'go' as const }] : []),
+      ...bag.filter((f) => sellValue(f) > 0).map((f) => ({ id: `fsell:${f.id}`, label: `Sell ${speciesOf(f.sp)?.name} ${f.kg.toFixed(2)} kg  ·  ${fmt(sellValue(f))}` })),
+      ...(next ? [{ id: `rod:${d.rod + 1}`, label: `${next.name.toUpperCase()}  ·  ${fmt(next.price)}  ·  ${next.blurb}`, disabled: w.money < next.price }] : []),
+      ...BAITS.map((b, i) => ({ id: `bait:${i}`, label: `5 × ${b.name.toLowerCase()}  ·  ${fmt(b.price * 5)}  ·  ${b.blurb}`, disabled: w.money < b.price * 5 })),
+      { id: 'close', label: 'Leave' },
+    ],
+  };
+}
+
 export function motorAction(arch: string, id: string, ctx: MotorCtx): MotorResult {
   const { w } = ctx;
   const cur = w.car;
+  if (arch === 'tackle') {
+    if (id === 'sellall') {
+      const v = w.sellAllFish();
+      return { toast: v ? `Sold your fish for ${fmt(v)}.` : 'Nothing we can take.' };
+    }
+    if (id.startsWith('fsell:')) {
+      const v = w.sellFish(id.slice(6));
+      return { toast: v ? `Sold for ${fmt(v)}.` : 'We cannot take that one.' };
+    }
+    if (id.startsWith('rod:')) {
+      const lv = Number(id.slice(4));
+      return { toast: w.buyRod(lv) ? `You bought the ${RODS[lv].name}.` : 'You cannot afford that.' };
+    }
+    if (id.startsWith('bait:')) {
+      const k = Number(id.slice(5));
+      return { toast: w.buyBait(k, 5) ? `5 × ${BAITS[k].name.toLowerCase()} in your tackle box.` : 'You cannot afford that.' };
+    }
+    return { toast: '' };
+  }
   if (id === 'trade') return { toast: '', trade: !ctx.trade };
   if (id.startsWith('collect:')) {
     const c = w.cars.find((x) => x.id === id.slice(8));

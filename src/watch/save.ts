@@ -7,6 +7,7 @@ import { PICKABLE } from '../arena/room';
 import { NEEDS_START, drain, eatFood, sleep as sleepStep, type Needs } from './needs';
 import { GARAGE_PRICE } from './garage';
 import { cleanMods } from './mods';
+import { BAITS, MAX_BAG, RODS, SPECIES, eatValue, sellValue, speciesOf, type Fish } from './fish';
 import { floorCost, sanitizePlan, standsOn, upperPlan, type Plan } from './plan';
 import { fbPack } from './consoles';
 import { cleanTravel, newTravel, type TravelData } from './travel';
@@ -60,6 +61,8 @@ export interface Property {
   /** The garage beside the house: 0 none, 1 garage, 2 garage with a fuel pump; and whether its door is up. */
   garage?: 0 | 1 | 2;
   garageOpen?: boolean;
+  /** Fish swimming in your aquarium(s). */
+  tank?: Fish[];
 }
 
 export interface SaveData {
@@ -84,6 +87,12 @@ export interface SaveData {
   ticket: boolean;
   /** Ad-Free Pass: no video commercials. */
   adFree: boolean;
+  /** Fishing: the catch in your bag, your rod level, bait in stock (worms, shrimp, glow lures) and the heaviest of each kind you have caught. */
+  fish: Fish[];
+  rod: number;
+  bait: number[];
+  dex: Record<string, number>;
+  nextFish: number;
   /** Battle royale Fake-Bucks: bought in the phone Store (never won on a console), spent inside the game. */
   fb: number;
   /** Sports Center bets (single bets and parlays), settled by the shared league clock. */
@@ -163,6 +172,11 @@ export function newSave(): SaveData {
     weapon: 'gloves',
     ticket: false,
     adFree: false,
+    fish: [],
+    rod: 0,
+    bait: [0, 0, 0],
+    dex: {},
+    nextFish: 1,
     fb: 0,
     slips: [],
     nextSlip: 1,
@@ -191,6 +205,22 @@ function saneItems(items: unknown, plan: Plan): Placed[] {
   return fitToPlan(plan, clean).kept;
 }
 
+function cleanFish(v: unknown): Fish[] {
+  if (!Array.isArray(v)) return [];
+  const out: Fish[] = [];
+  for (const f of v as Array<Record<string, unknown>>) {
+    const sp = speciesOf(String(f?.sp));
+    const kg = Number(f?.kg);
+    if (!sp || !Number.isFinite(kg) || kg <= 0 || kg > 500 || typeof f.id !== 'string' || !/^f\d{1,9}$/.test(f.id)) continue;
+    out.push({ id: f.id, sp: sp.id, kg: Math.round(kg * 100) / 100, cm: Math.max(1, Math.min(400, Math.floor(Number(f.cm) || 1))) });
+  }
+  return out;
+}
+function cleanDex(v: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (v && typeof v === 'object') for (const sp of SPECIES) { const k = Number((v as Record<string, unknown>)[sp.id]); if (Number.isFinite(k) && k > 0) out[sp.id] = Math.min(500, k); }
+  return out;
+}
 function saneUpper(u: unknown, ground: Plan, typeId: string): Level[] {
   if (!Array.isArray(u)) return [];
   const out: Level[] = [];
@@ -218,7 +248,7 @@ function sane(d: unknown): SaveData | null {
   for (const p of s.props) {
     const plan = sanitizePlan(p?.plan);
     if (!plan || !Number.isInteger(p.pid)) continue;
-    props.push({ pid: p.pid, typeId: propertyType(p.typeId).id, name: typeof p.name === 'string' ? p.name.slice(0, 30) : 'Home', plan, items: saneItems(p.items, plan), upper: saneUpper(p.upper, plan, propertyType(p.typeId).id), spent: Math.max(0, Math.floor(Number(p.spent) || 0)), bnb: saneBnb(p.bnb), ...(saneCityHome(p.city) ? { city: saneCityHome(p.city)! } : {}), ...(p.garage === 1 || p.garage === 2 ? { garage: p.garage as 1 | 2, garageOpen: p.garageOpen === true } : {}) });
+    props.push({ pid: p.pid, typeId: propertyType(p.typeId).id, name: typeof p.name === 'string' ? p.name.slice(0, 30) : 'Home', plan, items: saneItems(p.items, plan), upper: saneUpper(p.upper, plan, propertyType(p.typeId).id), spent: Math.max(0, Math.floor(Number(p.spent) || 0)), bnb: saneBnb(p.bnb), ...(saneCityHome(p.city) ? { city: saneCityHome(p.city)! } : {}), ...(p.garage === 1 || p.garage === 2 ? { garage: p.garage as 1 | 2, garageOpen: p.garageOpen === true } : {}), ...(cleanFish(p.tank).length ? { tank: cleanFish(p.tank).slice(0, 40) } : {}) });
   }
   const has = (pid: number) => props.some((p) => p.pid === pid);
   return {
@@ -235,6 +265,11 @@ function sane(d: unknown): SaveData | null {
     weapon: typeof s.weapon === 'string' && PICKABLE.includes(s.weapon) ? s.weapon : base.weapon,
     ticket: s.ticket === true,
     adFree: s.adFree === true,
+    fish: cleanFish(s.fish).slice(0, MAX_BAG),
+    rod: Math.max(0, Math.min(RODS.length - 1, Math.floor(Number(s.rod) || 0))),
+    bait: [0, 1, 2].map((i) => Math.max(0, Math.min(999, Math.floor(Number((s.bait as number[] | undefined)?.[i]) || 0)))),
+    dex: cleanDex(s.dex),
+    nextFish: Math.max(1, Math.floor(Number(s.nextFish) || 1)),
     fb: Math.max(0, Math.min(1e7, Math.floor(Number(s.fb) || 0))),
     slips: cleanSlips(s.slips),
     nextSlip: Math.max(1, Math.floor(Number(s.nextSlip) || 1)),
@@ -784,6 +819,102 @@ export class Wallet {
     if (fill) this.data.hunger = eatFood(this.needs, fill).hunger;
     if (energy) this.data.energy = Math.max(0, Math.min(100, this.data.energy + energy));
     this.save();
+  }
+
+  // ------------------------------------------------------------------ fishing
+  get fishBag(): Fish[] {
+    return this.data.fish;
+  }
+  /** Put a catch in the bag (false if the bag is full). */
+  addFish(f: Fish): boolean {
+    if (this.data.fish.length >= MAX_BAG) return false;
+    this.data.fish.push(f);
+    this.save();
+    return true;
+  }
+  newFishId(): string {
+    return `f${this.data.nextFish++}`;
+  }
+  /** Note a catch in the logbook (the heaviest of each kind). Returns true for a first catch of the kind. */
+  logCatch(f: Fish): boolean {
+    const first = this.data.dex[f.sp] === undefined;
+    this.data.dex[f.sp] = Math.max(this.data.dex[f.sp] ?? 0, f.kg);
+    this.save();
+    return first;
+  }
+  sellFish(id: string): number {
+    const i = this.data.fish.findIndex((f) => f.id === id);
+    const v = i < 0 ? 0 : sellValue(this.data.fish[i]);
+    if (!v) return 0;
+    this.data.fish.splice(i, 1);
+    this.add(v);
+    return v;
+  }
+  sellAllFish(): number {
+    let t = 0;
+    for (const f of [...this.data.fish]) t += this.sellFish(f.id);
+    return t;
+  }
+  /** Eat a fish from the bag: its mood and fullness. */
+  eatFish(id: string): { mood: number; fill: number } | null {
+    const i = this.data.fish.findIndex((f) => f.id === id);
+    const e = i < 0 ? null : eatValue(this.data.fish[i]);
+    if (!e) return null;
+    this.data.fish.splice(i, 1);
+    this.boost(e.mood, e.fill);
+    return e;
+  }
+  releaseFish(id: string): boolean {
+    const i = this.data.fish.findIndex((f) => f.id === id);
+    if (i < 0) return false;
+    this.data.fish.splice(i, 1);
+    this.save();
+    return true;
+  }
+  buyRod(level: number): boolean {
+    const r = RODS[level];
+    if (!r || level <= this.data.rod || !this.canAfford(r.price)) return false;
+    this.add(-r.price);
+    this.data.rod = level;
+    this.save();
+    return true;
+  }
+  buyBait(kind: number, n: number): boolean {
+    const b = BAITS[kind];
+    if (!b || n < 1 || !this.canAfford(b.price * n) || this.data.bait[kind] + n > 999) return false;
+    this.add(-b.price * n);
+    this.data.bait[kind] += n;
+    this.save();
+    return true;
+  }
+  /** Use one bait of the best kind you have; returns its grade (0 if none). */
+  useBait(): number {
+    for (let k = 2; k >= 0; k--) {
+      if (this.data.bait[k] > 0) {
+        this.data.bait[k]--;
+        this.save();
+        return BAITS[k].grade;
+      }
+    }
+    return 0;
+  }
+  /** Drop a fish from the bag into the aquarium of the property you are in. */
+  tankFish(id: string, cap: number): boolean {
+    const i = this.data.fish.findIndex((f) => f.id === id);
+    const p = this.here;
+    if (i < 0 || (p.tank?.length ?? 0) >= cap) return false;
+    (p.tank ??= []).push(this.data.fish.splice(i, 1)[0]);
+    this.save();
+    return true;
+  }
+  /** Take a fish out of the aquarium back into the bag. */
+  untankFish(id: string): boolean {
+    const p = this.here;
+    const i = p.tank?.findIndex((f) => f.id === id) ?? -1;
+    if (!p.tank || i < 0 || this.data.fish.length >= MAX_BAG) return false;
+    this.data.fish.push(p.tank.splice(i, 1)[0]);
+    this.save();
+    return true;
   }
 
   // ------------------------------------------------------------------ cars

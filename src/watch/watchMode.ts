@@ -47,7 +47,9 @@ import { PlaceClient } from './placeMode';
 import { propMesh } from './placeScene';
 import { archIdFor } from './places';
 import { CarRadio, nextSong, songOf } from '../audio/carRadio';
-import { CHARGE_PRICE, FUEL_PRICE, crash, drive as driveCar, modelOf as carModelOf, performance as carPerf, type Car } from './cars';
+import { Fishing, MAX_BAG, RODS, RARITY_NAMES, eatValue, fishLine, fishMesh, keepable, options as fishOptions, sellValue, speciesOf, SPECIES, type Fish } from './fish';
+import { MeshBuilder } from '../engine/mesh';
+import { CHARGE_PRICE, FUEL_PRICE, crash, drive as driveCar, kindOf as carKind, modelOf as carModelOf, performance as carPerf, type Car } from './cars';
 import { carMesh } from './carScene';
 import { decodeMods, encodeMods } from './mods';
 import { skyline, route as routeMesh, LOOP as ROUTE_LOOP } from './awayScene';
@@ -158,6 +160,9 @@ export class WatchMode {
   /** The car you are driving in town (null on foot), the meshes of cars, and the dealership's trade-in switch. */
   private drv: { s: CarState; car: Car; dist: number } | null = null;
   // shared cars: the radio, what we last published, and the sound near other people's cars
+  private fishing: { game: Fishing; x: number; y: number; boat: boolean; shown: boolean } | null = null;
+  private fishHud: HTMLDivElement | null = null;
+  private fishGfx: { bobber: GpuMesh; bead: GpuMesh; ring: GpuMesh } | null = null;
   private radio = new CarRadio();
   private song = 0;
   private pubStr = '';
@@ -1098,7 +1103,7 @@ export class WatchMode {
   }
 
   private helpText(mode: 'live' | 'home' | 'town'): string {
-    if (mode === 'town') return 'W/S walk · A/D strafe · ←/→ turn · Shift run · E enter or use · P phone';
+    if (mode === 'town') return 'W/S walk · A/D strafe · ←/→ turn · Shift run · E enter or use (fish at the water) · U lock car · M radio · L fish log · P phone';
     return mode === 'live'
       ? 'W/S walk · A/D strafe · ←/→ turn · Shift run · F sit/stand · E interact · B bet · P phone · Esc menu'
       : 'W/S walk · A/D strafe · ←/→ turn · F sit/lie · E use TV · P phone · Tab home editor · Esc menu';
@@ -1360,6 +1365,7 @@ export class WatchMode {
     e.stopPropagation();
     this.keys.add(e.code);
     if (e.repeat) return;
+    if (this.fishing && e.code === 'Escape' && !this.ui.panelOpen) return void this.stopFishing('You reel in your line.');
     const ui = this.ui;
     if (ui.wheelOpen) {
       const n = /^Digit([1-6])$/.exec(e.code);
@@ -1430,6 +1436,9 @@ export class WatchMode {
       case 'KeyE':
         this.interact();
         break;
+      case 'KeyL':
+        if (this.state === 'town' && !this.drv) this.logbookPanel();
+        break;
       case 'KeyU':
         if (this.state === 'town' && !e.repeat) this.toggleLock();
         break;
@@ -1446,6 +1455,11 @@ export class WatchMode {
         ui.showPhone(true);
         break;
       case 'KeyF':
+        if (this.state === 'town' && (this.fishing || (this.drv && carKind(carModelOf(this.drv.car.model)!) === 'boat'))) {
+          if (this.fishing) this.stopFishing('You reel in your line.');
+          else this.startFishing();
+          break;
+        }
         if (this.state === 'place') this.place.toggleSeat();
         else if (this.state === 'away') this.standUpScape();
         else this.toggleSeat();
@@ -1667,6 +1681,7 @@ export class WatchMode {
 
   /** E in town: go through the door you are standing at. */
   private interactTown(): void {
+    if (this.fishing) return this.fishPress();
     if (this.drv) return this.exitCar();
     if (this.world.riding) return this.leaveRide();
     if (this.collectDelivery()) return;
@@ -1679,6 +1694,7 @@ export class WatchMode {
       else {
         const o = this.otherCarNear();
         if (o) this.world.rideCar(o.owner, o.car);
+        else if (this.waterSpot()) this.startFishing();
       }
       return;
     }
@@ -2459,6 +2475,258 @@ export class WatchMode {
       this.wallet.save();
     }
   }
+  // ------------------------------------------------------------------ aquarium
+  private tankGfx: { water: GpuMesh; fish: Map<string, GpuMesh> } | null = null;
+  private aquariums(): Array<{ x: number; y: number; rot: number }> {
+    return this.items.filter((it) => it.kind === 'aquarium').map((it) => {
+      const p = tvPose(it);
+      return { x: p.x, y: p.y, rot: it.rot };
+    });
+  }
+  private tankNear(): boolean {
+    return !this.visit && this.aquariums().some((a) => Math.hypot(a.x - this.walker.x, a.y - this.walker.y) < 2.2);
+  }
+  private tankCap(): number {
+    return this.aquariums().length * 8;
+  }
+  private tankPanel(): void {
+    const w = this.wallet;
+    const tank = w.here.tank ?? [];
+    const cap = this.tankCap();
+    const lines = [`Your aquarium: ${tank.length}/${cap} fish. Watch them swim, or swap fish with your bag (${w.fishBag.length}/${MAX_BAG}).`, ...tank.map((f) => `🐟 ${fishLine(f)}`)];
+    const buttons: Array<{ id: string; label: string; disabled?: boolean }> = [
+      ...w.fishBag.filter(keepable).map((f) => ({ id: `put:${f.id}`, label: `Put in: ${fishLine(f)}`, disabled: tank.length >= cap })),
+      ...tank.map((f) => ({ id: `take:${f.id}`, label: `Take out: ${fishLine(f)}`, disabled: w.fishBag.length >= MAX_BAG })),
+      { id: 'close', label: 'Close' },
+    ];
+    this.ui.showPanel({ id: 'fish:tank', title: 'AQUARIUM', lines, buttons });
+  }
+  private tankDo(id: string): void {
+    const w = this.wallet;
+    if (id.startsWith('put:')) {
+      if (!w.tankFish(id.slice(4), this.tankCap())) this.ui.toast('The tank is full.', 1600);
+    } else if (id.startsWith('take:')) {
+      if (!w.untankFish(id.slice(5))) this.ui.toast('Your bag is full.', 1600);
+    }
+    this.tankPanel();
+  }
+  /** The fish in your aquariums, swimming in lazy loops. */
+  private drawTanks(): void {
+    const tank = this.wallet.here.tank;
+    if (!tank?.length || this.visit) return;
+    const aq = this.aquariums();
+    if (!aq.length) return;
+    const r = this.game.renderer;
+    if (!this.tankGfx) {
+      const wb = new MeshBuilder();
+      wb.box(0, 0, 0, 1.9, 0.9, 0.85, [0.35, 0.65, 0.85]);
+      this.tankGfx = { water: r.createMesh(wb.build()), fish: new Map() };
+    }
+    const g = this.tankGfx;
+    const t = performance.now() / 1000;
+    for (const a of aq) r.draw(g.water, mat4Multiply(mat4Translation(a.x, a.y, 1.28), mat4RotationZ((a.rot * Math.PI) / 2)), { alpha: 0.28, unlit: true, doubleSided: true });
+    tank.forEach((f, i) => {
+      const sp = speciesOf(f.sp);
+      if (!sp) return;
+      const a = aq[i % aq.length];
+      let mesh = g.fish.get(sp.id);
+      if (!mesh) {
+        mesh = r.createMesh(fishMesh(sp));
+        g.fish.set(sp.id, mesh);
+      }
+      const seed = (i + 1) * 1.7 + f.kg;
+      const sp1 = 0.35 + (seed % 0.4);
+      const u = Math.cos(t * sp1 + seed) * 0.8; // along the tank
+      const v = Math.sin(t * sp1 * 1.3 + seed * 2) * 0.28;
+      const du = -Math.sin(t * sp1 + seed) * sp1 * 0.8;
+      const dv = Math.cos(t * sp1 * 1.3 + seed * 2) * sp1 * 1.3 * 0.28;
+      const z = 1.28 + Math.sin(t * 0.6 + seed) * 0.22;
+      const yaw = Math.atan2(dv, du) + (a.rot * Math.PI) / 2;
+      const c = Math.cos((a.rot * Math.PI) / 2);
+      const s = Math.sin((a.rot * Math.PI) / 2);
+      const size = Math.min(0.55, 0.12 + f.cm / 170);
+      const sc = new Float32Array([size, 0, 0, 0, 0, size, 0, 0, 0, 0, size, 0, 0, 0, 0, 1]);
+      const wag = Math.sin(t * 9 + seed) * 0.12;
+      r.draw(mesh, mat4Multiply(mat4Multiply(mat4Translation(a.x + u * c - v * s, a.y + u * s + v * c, z), mat4RotationZ(yaw + wag)), sc), { spec: 0.3 });
+    });
+  }
+
+  // ------------------------------------------------------------------ fishing
+  /** The bit of water you would cast to from here: ahead if there is water there, otherwise the nearest side. */
+  private waterSpot(): { x: number; y: number } | null {
+    if (this.world.riding) return null;
+    const { x, y, yaw } = this.walker;
+    const boat = !!this.drv && carKind(carModelOf(this.drv.car.model)!) === 'boat';
+    if (this.drv && !boat) return null;
+    for (const r of [3.4, 2.6, 4.2]) {
+      for (const a of [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.4, -2.4, Math.PI]) {
+        const px = x + Math.cos(yaw + a) * r;
+        const py = y + Math.sin(yaw + a) * r;
+        if (isWater(px, py)) return { x: px, y: py };
+      }
+    }
+    return null;
+  }
+  private startFishing(): void {
+    const spot = this.waterSpot();
+    if (!spot) return void this.ui.toast("Stand at the water's edge (the piers and the promenade), or take a boat out.", 2600);
+    if (this.drv && Math.abs(this.drv.s.v) > 2) return void this.ui.toast('Slow down to fish from the boat.', 1800);
+    const w = this.wallet;
+    const game = new Fishing(Math.random, w.data.rod, 0, () => w.newFishId());
+    this.fishing = { game, x: spot.x, y: spot.y, boat: !!this.drv, shown: false };
+    this.walker.yaw = Math.atan2(spot.y - this.walker.y, spot.x - this.walker.x);
+    this.ui.toast('Fishing: E to cast. When the float dives, press E, then hold E or Space to keep the marker in the green. Esc or F reels in.', 4200);
+  }
+  private stopFishing(msg?: string): void {
+    this.fishing = null;
+    this.hideFishHud();
+    if (msg) this.ui.toast(msg, 1800);
+  }
+  private fishPress(): void {
+    const f = this.fishing;
+    if (!f || this.ui.panelOpen) return;
+    const g = f.game;
+    if (g.phase === 'idle') {
+      if (this.wallet.fishBag.length >= MAX_BAG) return void this.ui.toast(`Your fish bag is full (${MAX_BAG}). Sell, eat or release some first.`, 2600);
+      g.bait = this.wallet.useBait();
+      g.cast();
+      this.ui.toast(g.bait ? 'Cast with bait…' : 'Cast…', 1000);
+    } else if (g.phase === 'bite') g.hook();
+    else if (g.phase === 'wait') this.ui.toast('Wait for the float to dive…', 900);
+  }
+  private fishPrompt(): string {
+    const g = this.fishing!.game;
+    switch (g.phase) {
+      case 'idle':
+        return `E · cast  ·  rod: ${RODS[this.wallet.data.rod].name}  ·  F / Esc · stop`;
+      case 'wait':
+        return 'Waiting for a bite…  ·  Esc · reel in';
+      case 'bite':
+        return '❗ A BITE!  Press E now!';
+      case 'reel':
+        return 'Hold E or Space to lift the marker. Keep it in the green!';
+      default:
+        return '';
+    }
+  }
+  private fishTick(dt: number, inp: { forward: number; strafe: number }, blockedUi: boolean): void {
+    const f = this.fishing!;
+    const g = f.game;
+    this.walker.moving = false;
+    if (f.boat && !this.drv) return void this.stopFishing();
+    if (!blockedUi && (g.phase === 'idle' || g.phase === 'wait') && (inp.forward || inp.strafe)) return void this.stopFishing('You reel in your line.');
+    g.update(dt, !blockedUi && (this.keys.has('KeyE') || this.keys.has('Space')));
+    if (g.phase === 'caught' && !f.shown) {
+      f.shown = true;
+      this.fishCaught(g.fish!);
+    } else if (g.phase === 'lost') {
+      this.ui.toast(g.reason, 2200);
+      g.reset();
+    }
+    this.updateFishHud(g);
+  }
+  private fishCaught(fish: Fish): void {
+    const w = this.wallet;
+    const sp = speciesOf(fish.sp)!;
+    const first = w.logCatch(fish);
+    const opts = fishOptions(fish);
+    const lines = [`${first ? '★ NEW IN YOUR LOGBOOK! ' : ''}${fishLine(fish)}`, sp.blurb];
+    const buttons: Array<{ id: string; label: string; cls?: 'go' | 'warn'; disabled?: boolean }> = [];
+    if (opts.includes('sell')) lines.push(`The tackle shop would pay ${fmt(sellValue(fish))} for it.`);
+    else lines.push('Too small for the shop.');
+    const e = eatValue(fish);
+    if (e) buttons.push({ id: 'eat', label: `EAT IT NOW  ·  fullness +${e.fill}, mood +${e.mood}` });
+    else lines.push(sp.eat ? 'Too small to be worth cooking.' : 'Not good eating.');
+    const bagFull = w.fishBag.length >= MAX_BAG;
+    if (opts.includes('sell') || keepable(fish)) buttons.push({ id: 'bag', label: `KEEP IN THE BAG${keepable(fish) ? ' (for an aquarium, or to sell)' : ' (to sell)'}`, cls: 'go', disabled: bagFull });
+    buttons.push({ id: 'release', label: 'LET IT GO' });
+    this.pendingFish = fish;
+    this.ui.showPanel({ id: 'fish:catch', title: `YOU CAUGHT A ${sp.name.toUpperCase()}!  (${RARITY_NAMES[sp.rarity]})`, lines, buttons });
+  }
+  private pendingFish: Fish | null = null;
+  private fishDo(id: string): void {
+    const fish = this.pendingFish;
+    const f = this.fishing;
+    if (!fish) return this.ui.hidePanel();
+    const w = this.wallet;
+    if (id === 'bag') {
+      if (!w.addFish(fish)) return void this.ui.toast('Your bag is full.', 1600);
+      this.ui.toast(`In the bag (${w.fishBag.length}/${MAX_BAG}).`, 1600);
+    } else if (id === 'eat') {
+      const e = eatValue(fish);
+      if (!e) return;
+      w.boost(e.mood, e.fill);
+      this.ui.toast(`Delicious! Fullness +${e.fill}, mood +${e.mood}.`, 2400);
+    } else this.ui.toast('You let it go. It flicks its tail and is gone.', 1800);
+    this.pendingFish = null;
+    this.ui.hidePanel();
+    if (f) {
+      f.shown = false;
+      f.game.reset();
+    }
+  }
+  private ensureFishHud(): HTMLDivElement {
+    if (!this.fishHud) {
+      const d = document.createElement('div');
+      d.style.cssText = 'position:fixed;right:9%;top:50%;transform:translateY(-50%);width:34px;height:240px;border:2px solid #fff;border-radius:8px;background:rgba(10,30,50,.65);z-index:30;pointer-events:none;display:none';
+      d.innerHTML = '<div class="fz" style="position:absolute;left:0;right:0;background:rgba(60,220,110,.75);border-radius:4px"></div><div class="fc" style="position:absolute;left:-6px;right:-6px;height:6px;background:#ffd23a;border-radius:3px;box-shadow:0 0 6px #000"></div><div class="fp" style="position:absolute;right:-14px;bottom:0;width:6px;background:#4ad;border-radius:3px"></div>';
+      document.body.appendChild(d);
+      this.fishHud = d;
+    }
+    return this.fishHud;
+  }
+  private updateFishHud(g: Fishing): void {
+    const d = this.ensureFishHud();
+    if (g.phase !== 'reel') return void (d.style.display = 'none');
+    d.style.display = 'block';
+    const H = 240;
+    const z = d.querySelector('.fz') as HTMLElement;
+    const c = d.querySelector('.fc') as HTMLElement;
+    const p = d.querySelector('.fp') as HTMLElement;
+    z.style.height = `${g.halfWidth * 2 * H}px`;
+    z.style.bottom = `${Math.max(0, (g.zone - g.halfWidth) * H)}px`;
+    c.style.bottom = `${g.cursor * H - 3}px`;
+    p.style.height = `${g.progress * H}px`;
+  }
+  private hideFishHud(): void {
+    if (this.fishHud) this.fishHud.style.display = 'none';
+  }
+  private drawFishing(): void {
+    const f = this.fishing;
+    if (!f) return;
+    const r = this.game.renderer;
+    if (!this.fishGfx) {
+      const bobber = new MeshBuilder();
+      bobber.ellipsoid([0, 0, 0.1], 0.2, 0.2, 0.28, 8, 6, (nz) => (nz > 0.1 ? ([0.95, 0.15, 0.1] as const) : ([1, 1, 1] as const)));
+      const bead = new MeshBuilder();
+      bead.ellipsoid([0, 0, 0], 0.045, 0.045, 0.045, 4, 3, () => [0.85, 0.85, 0.8] as const);
+      const ring = new MeshBuilder();
+      ring.cylinderZ(0, 0, 0, 0.5, 0.01, 16, [0.8, 0.9, 1]);
+      this.fishGfx = { bobber: r.createMesh(bobber.build()), bead: r.createMesh(bead.build()), ring: r.createMesh(ring.build()) };
+    }
+    const g = f.game;
+    if (g.phase === 'idle') return;
+    const t = performance.now() / 1000;
+    const dip = g.phase === 'bite' ? -0.12 + Math.sin(t * 40) * 0.03 : g.phase === 'reel' ? Math.sin(t * 14) * 0.04 : Math.sin(t * 2) * 0.02;
+    // while reeling the float is dragged around by the fish
+    const sx = f.x + (g.phase === 'reel' ? Math.sin(t * 3) * 0.6 * g.fight : 0);
+    const sy = f.y + (g.phase === 'reel' ? Math.cos(t * 2.3) * 0.6 * g.fight : 0);
+    r.draw(this.fishGfx.bobber, mat4Translation(sx, sy, 0.08 + dip), { spec: 0.4 });
+    if (g.phase === 'bite' || g.phase === 'reel') r.draw(this.fishGfx.ring, mat4Translation(sx, sy, 0.03), { unlit: true, doubleSided: true, tint: [0.7 + 0.3 * Math.sin(t * 8), 0.9, 1] });
+    const hx = this.walker.x + Math.cos(this.walker.yaw) * 0.5;
+    const hy = this.walker.y + Math.sin(this.walker.yaw) * 0.5;
+    const hz = this.drv ? 1.3 : 1.25;
+    for (let i = 1; i < 10; i++) {
+      const u = i / 10;
+      r.draw(this.fishGfx.bead, mat4Translation(hx + (sx - hx) * u, hy + (sy - hy) * u, hz + (0.1 - hz) * u - Math.sin(u * Math.PI) * 0.35 * (g.phase === 'reel' ? 0.2 : 1)));
+    }
+  }
+  private logbookPanel(): void {
+    const d = this.wallet.data;
+    const lines = [`${Object.keys(d.dex).length}/${SPECIES.length} kinds caught`, ...SPECIES.map((s) => (d.dex[s.id] ? `${s.name}  (${RARITY_NAMES[s.rarity]})  ·  best ${d.dex[s.id].toFixed(2)} kg` : `???  (${RARITY_NAMES[s.rarity]})`))];
+    this.ui.showPanel({ id: 'fish:log', title: 'FISHING LOGBOOK', lines, buttons: [{ id: 'close', label: 'Close' }] });
+  }
+
   // ------------------------------------------------------------------ shared cars
   private ridePrompt = '';
   /** U: unlock or lock the car you are in (or standing next to). Unlocked cars let other players climb in. */
@@ -2841,6 +3109,8 @@ export class WatchMode {
     if (kind === 'store') return this.fittingAction(id);
     if (kind.startsWith('biz:')) return this.bizAction(kind.slice(4), id);
     if (kind.startsWith('pl:')) return this.place.onPanel(kind, id);
+    if (kind === 'fish:catch') return this.fishDo(id);
+    if (kind === 'fish:tank') return this.tankDo(id);
     if (kind.startsWith('motor:')) return this.motorDo(kind, id);
     if (kind.startsWith('lot:')) return this.lotDo(Number(kind.slice(4)), id);
     if (kind.startsWith('travel:')) return this.travelDo(id);
@@ -3075,6 +3345,7 @@ export class WatchMode {
       if (this.collectDelivery()) return;
       const stairs = this.stairsNear();
       if (stairs && !this.seat) return this.takeStairs(stairs);
+      if (!this.seat && this.tankNear()) return this.tankPanel();
       if (this.nearestTv() || (this.seat && tvFacingSeat(this.seat, this.items))) {
         this.tvOn = true;
         this.viewIndex = Math.min(this.viewIndex, tvTier(this.tvTierNow).channels.length - 1);
@@ -3185,7 +3456,8 @@ export class WatchMode {
     } else if (this.state === 'town') {
       this.syncGarages();
       this.pumpTick(dt);
-      if (this.drv) this.driveTick(dt, k, blockedUi);
+      if (this.fishing) this.fishTick(dt, inp, blockedUi);
+      else if (this.drv) this.driveTick(dt, k, blockedUi);
       else if (this.world.riding) this.rideTick();
       else this.walker.step(dt, inp, (x, y) => townBlocked(x, y));
       this.sharedCarsTick(dt);
@@ -3195,8 +3467,10 @@ export class WatchMode {
       const lotMine = lotInfo ? this.wallet.data.props.some((q) => this.world.homeAddrs[q.pid] === lotInfo.address) : false;
       const dd = this.deliveryAtDoor();
       this.prompt = dd ? `E · take your delivery from ${dd.courier}` : p ? (p.kind === 'house' ? (lotMine ? `E · go into your house (${lotInfo?.address})` : `E · visit ${lotInfo?.owner}'s house (${lotInfo?.address})`) : `E · enter ${q?.label ?? p.label}`) : '';
-      if (this.drv) this.prompt = this.drvPrompt;
+      if (this.fishing) this.prompt = this.fishPrompt();
+      else if (this.drv) this.prompt = this.drvPrompt;
       else if (this.world.riding) this.prompt = this.ridePrompt;
+      else if (!p && !dd && !this.drv && !this.fishing && this.waterSpot() && !this.carWithin(5) && !this.garageDoorNear()) this.prompt = 'E · go fishing';
       else if (!p && !dd && this.garageDoorNear()) this.prompt = this.garageDoorNear()!.p.garageOpen ? 'E · lower the garage door' : 'E · open the garage door';
       else if (!p && !dd) {
         const near = this.carWithin(5);
@@ -3225,7 +3499,7 @@ export class WatchMode {
       const near = nearestSeat(seatsFor(items), this.walker.x, this.walker.y, this.world.crowd);
       const dd = this.deliveryAtDoor();
       const stp = this.stairsNear();
-      this.prompt = dd ? 'E · pick up your delivery at the front door' : stp ? `E · ${this.stairLabel(stp)}` : tv ? (party ? `E · join the watch party (${share.watchers} watching)` : `E · watch TV (${tvTier(this.tvTierNow).name})`) : near ? `F · ${near.pose === 'lie' ? 'lie down' : 'sit'} (${near.label})` : '';
+      this.prompt = dd ? 'E · pick up your delivery at the front door' : stp ? `E · ${this.stairLabel(stp)}` : this.tankNear() ? `E · aquarium (${this.wallet.here.tank?.length ?? 0} fish)` : tv ? (party ? `E · join the watch party (${share.watchers} watching)` : `E · watch TV (${tvTier(this.tvTierNow).name})`) : near ? `F · ${near.pose === 'lie' ? 'lie down' : 'sit'} (${near.label})` : '';
     }
     this.world.setPlace(this.desiredPlace());
     this.posTimer += dt;
@@ -3306,12 +3580,13 @@ export class WatchMode {
     // The camera follows behind you but never inside a wall: when something is in the way it swings round to the side or front.
     let swing = 0;
     const back = this.drv || this.world.riding ? 9 : 4.4;
-    for (const a of [0, 0.7, -0.7, 1.4, -1.4, Math.PI]) {
+    // fishing: the camera slips to one side so the person does not hide the float
+    for (const a of this.fishing ? [-0.65, 0.65, 0, 1.4, -1.4] : [0, 0.7, -0.7, 1.4, -1.4, Math.PI]) {
       swing = a;
       if (!townBlocked(x - Math.cos(yaw + a) * back, y - Math.sin(yaw + a) * back, 0.5)) break;
     }
     const eye: [number, number, number] = [x - Math.cos(yaw + swing) * back, y - Math.sin(yaw + swing) * back, this.drv || this.world.riding ? 4.2 : 2.7];
-    const target: [number, number, number] = swing === 0 ? [x + Math.cos(yaw) * 3, y + Math.sin(yaw) * 3, 1.4] : [x, y, 1.3];
+    const target: [number, number, number] = this.fishing ? [x + Math.cos(yaw) * 1.8, y + Math.sin(yaw) * 1.8, 0.9] : swing === 0 ? [x + Math.cos(yaw) * 3, y + Math.sin(yaw) * 3, 1.4] : [x, y, 1.3];
     g.beginView(eye, target, 62, 0.2);
     g.drawSky(eye);
     const id = mat4Identity();
@@ -3325,6 +3600,7 @@ export class WatchMode {
       this.towers.set(fl, tw);
     }
     r.draw(tw, id, { doubleSided: true });
+    this.drawFishing();
     const tags: Array<{ x: number; y: number; text: string; near: number }> = [];
     const lv = g.lastView;
     const cv = r.canvas;
@@ -3475,6 +3751,7 @@ export class WatchMode {
     const id = mat4Translation(0, 0, 0);
     r.draw(m.shell, id, { doubleSided: true });
     r.draw(m.furniture, id, { doubleSided: true, spec: 0.1 });
+    if (!editing) this.drawTanks();
     if (!editing) {
       r.draw(m.ceiling, id, { doubleSided: true });
       this.drawCrowd();

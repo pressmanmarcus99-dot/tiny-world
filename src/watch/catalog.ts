@@ -199,7 +199,7 @@ export function newPlan(typeId: string): Plan {
   return ensureFrontDoor(plan);
 }
 
-export type FurnitureKind = 'bed' | 'sofa' | 'armchair' | 'table' | 'chair' | 'shelf' | 'plant' | 'lamp' | 'rug' | 'desk' | 'fridge' | 'tv_tube' | 'tv_hd' | 'tv_4k' | 'toilet' | 'bath' | 'sink' | 'stove' | 'wardrobe' | 'pingpong' | 'pool' | 'swimpool' | 'hottub' | 'outkitchen' | 'grill' | 'garden' | 'hoop' | 'tennis' | 'playground' | 'patio' | 'firepit' | 'shed' | 'garage' | 'patioset' | 'console_s' | 'console_x' | 'stairs';
+export type FurnitureKind = 'bed' | 'sofa' | 'armchair' | 'table' | 'chair' | 'shelf' | 'plant' | 'lamp' | 'rug' | 'desk' | 'fridge' | 'tv_tube' | 'tv_hd' | 'tv_4k' | 'toilet' | 'bath' | 'sink' | 'stove' | 'wardrobe' | 'pingpong' | 'pool' | 'swimpool' | 'hottub' | 'outkitchen' | 'grill' | 'garden' | 'hoop' | 'tennis' | 'playground' | 'patio' | 'firepit' | 'shed' | 'garage' | 'patioset' | 'console_s' | 'console_x' | 'stairs' | 'aquarium';
 
 export interface FurnitureDef {
   kind: FurnitureKind;
@@ -256,6 +256,7 @@ export const FURNITURE: ReadonlyArray<FurnitureDef> = [
   { kind: 'tv_tube', name: 'Tube TV 20"', w: 2, d: 2, h: 0.75, price: 120, color: 0x555a60, tv: 0 },
   { kind: 'tv_hd', name: 'HD Flatscreen 43"', w: 4, d: 1, h: 0.85, price: 650, color: 0x1a1c20, tv: 1 },
   { kind: 'tv_4k', name: '4K Wall OLED 77"', w: 6, d: 1, h: 1.1, price: 2800, color: 0x0e0f12, tv: 2 },
+  { kind: 'aquarium', name: 'Aquarium', w: 4, d: 2, h: 1.25, price: 1400, color: 0x2a4a60 },
   { kind: 'stairs', name: 'Staircase', w: 2, d: 4, h: 2.7, price: 1200, color: 0x8a6a46 },
   { kind: 'console_s', name: 'Pixelbox S console', w: 2, d: 1, h: 0.12, price: 300, color: 0xe8e8ee, console: true },
   { kind: 'console_x', name: 'Pixelbox X console', w: 2, d: 1, h: 0.14, price: 650, color: 0x15161a, console: true },

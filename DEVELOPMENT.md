@@ -516,3 +516,11 @@ Honest limits: delivery, transit, and the other driving shifts themselves still 
 
 ## v0.40.1 — friends' food on the shared table
 - Each diner sends `dineFood` (the dishes in front of them) whenever it changes; the server relays it to the others at the table (`dineFood {id, dishes}`), cleared when they leave. `PlaceClient.friendFood` draws each friend's dishes in front of where they sit. Tests: dining unit (7), e2e-dining (15).
+
+## v0.41.0 — fishing and the aquarium
+- `src/watch/fish.ts`: 15 species (5 rarities, each with its own look: shape, colours, marks), `rollFish` (rod and bait raise the rarer odds; a hand line never lands epic/legendary), `sellValue` / `eatValue` / `keepable` / `options` (sell if heavy enough, eat if an edible kind and big enough, keep if under 70 cm and not a shark, otherwise release), the `Fishing` mini game (cast → wait → bite window 1.4 s → reel: hold E/Space to keep the marker in the fish's moving green zone; the zone never sits at the very top or bottom so doing nothing or holding forever loses), `fishMesh`.
+- Wallet: `fish` bag (max 10), `rod` (4 levels), `bait` stocks (worms/shrimp/glow lure; best is used first), `dex` logbook (heaviest per kind), `Property.tank`. All saved and sanitised.
+- Town: at the water's edge (piers, promenade) press E to fish; from a boat press F. Esc/F reels in. The catch panel offers eat / keep in bag / let go. L opens the logbook. The Hook & Line Tackle Shop buys fish, sells rods and bait.
+- Home: the `aquarium` furniture (1,400, holds 8 fish); E at it opens a panel to put fish in / take them out; the fish swim (drawn each frame in lazy loops, scaled by length) inside a translucent water box.
+- Tests: `tests/fish.test.ts` (6), `scripts/e2e-fishing.mjs` (16 checks).
+- Limits: other players do not see your tank or your line; fish do not grow or need feeding; the tank count is 8 per aquarium on the floor you are on.

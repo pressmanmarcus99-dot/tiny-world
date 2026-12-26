@@ -1,0 +1,87 @@
+// Fishing: cast from the promenade, bite, reel, keep the fish, sell it, aquarium.  npm run e2e:fishing
+import { chromium } from 'playwright-core';
+import { spawn } from 'node:child_process';
+import { mkdir } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const outDir = resolve(process.env.E2E_OUT ?? join(root, 'e2e-out'));
+await mkdir(outDir, { recursive: true });
+const port = process.env.E2E_PORT ?? '8143';
+const server = spawn(process.execPath, [join(root, 'scripts/dev.mjs')], { env: { ...process.env, PORT: port }, stdio: 'ignore' });
+const url = `http://localhost:${port}/`;
+for (let i = 0; i < 80; i++) { try { if ((await fetch(url)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 120)); }
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const page = await browser.newPage({ viewport: { width: 1100, height: 650 } });
+const errs = [];
+page.on('pageerror', (e) => errs.push(e.message));
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL', m); } };
+const sleep = (ms) => page.waitForTimeout(ms);
+const W = (fn, arg) => page.evaluate(fn, arg);
+await page.goto(url + '?localworld');
+await page.evaluate(() => localStorage.clear());
+await page.reload();
+await page.waitForFunction(() => window.__f1 && window.__f1.watch.active);
+await sleep(800);
+const until = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await W(fn)) return true; await sleep(200); } return false; };
+await W(() => { const w = window.__f1.watch; w.wallet.data.money = 50000; w.devGoto('dealer', 0.5); });
+await sleep(400);
+// stand on the promenade facing the bay
+await W(() => { const w = window.__f1.watch; w.walker.x = 320; w.walker.y = -17.5; w.walker.yaw = Math.PI / 2; });
+await sleep(500);
+ok(/go fishing/.test(await W(() => window.__f1.watch.prompt)), 'prompt offers fishing: ' + await W(() => window.__f1.watch.prompt));
+await page.keyboard.press('KeyE'); await sleep(300);
+ok(await W(() => !!window.__f1.watch.fishing), 'E starts fishing');
+await page.keyboard.press('KeyE'); await sleep(300);
+ok(await W(() => window.__f1.watch.fishing.game.phase) === 'wait', 'E casts');
+await W(() => { window.__f1.watch.fishing.game.timer = 0.05; });
+ok(await until(() => window.__f1.watch.fishing.game.phase === 'bite', 5000), 'a fish bites');
+await page.screenshot({ path: join(outDir, 'fishing-bite.png') });
+await W(() => { window.__f1.watch.fishing.game.fish = { id: 'f99', sp: 'bass', kg: 2, cm: 45 }; });
+await page.keyboard.press('KeyE'); await sleep(300);
+ok(await W(() => window.__f1.watch.fishing.game.phase) === 'reel', 'E hooks it');
+ok(await W(() => window.__f1.watch.fishHud?.style.display) === 'block', 'the reel bar is showing');
+await page.screenshot({ path: join(outDir, 'fishing-reel.png') });
+// keep the marker on the fish: nudge progress so the test is quick
+await W(() => { const g = window.__f1.watch.fishing.game; g.progress = 0.97; g.cursor = g.zone; });
+ok(await until(() => window.__f1.watch.ui.panelKind === 'fish:catch', 8000), 'the catch panel opens');
+await page.screenshot({ path: join(outDir, 'fishing-catch.png') });
+await W(() => window.__f1.watch.panelAction('bag'));
+ok(await W(() => window.__f1.watch.wallet.fishBag.length) === 1, 'the fish is in the bag');
+ok(await W(() => window.__f1.watch.wallet.data.dex.bass) === 2, 'the logbook has it');
+await page.keyboard.press('Escape'); await sleep(200);
+ok(await W(() => !window.__f1.watch.fishing), 'Esc reels in');
+// the tackle shop buys it
+const before = await W(() => window.__f1.watch.wallet.money);
+await W(() => { window.__f1.watch.devMotor('tackle'); });
+await sleep(300);
+const txt = await W(() => document.body.innerText);
+ok(/SELL ALL FISH/.test(txt) && /Pier bass/.test(txt), 'the tackle shop lists the fish');
+await W(() => window.__f1.watch.devMotorDo('sellall')); await sleep(200);
+ok(await W(() => window.__f1.watch.wallet.money) > before, 'sold for money');
+// aquarium at home
+await W(() => {
+  const w = window.__f1.watch; const wl = w.wallet;
+  const pid = wl.buyProperty('house') ?? wl.buyProperty('studio'); wl.moveIn(pid);
+  wl.buyFurniture('aquarium'); wl.place('aquarium', 4, 4, 0);
+  wl.addFish({ id: wl.newFishId(), sp: 'clown', kg: 0.2, cm: 10 });
+  wl.addFish({ id: wl.newFishId(), sp: 'koi', kg: 2, cm: 50 });
+  w.state = 'home';
+  const it = w.items.find((q) => q.kind === 'aquarium'); w.walker.x = (it.x + 2) * 0.5; w.walker.y = (it.y + 1) * 0.5 + 1.9; w.walker.yaw = -Math.PI / 2;
+});
+await sleep(600);
+ok(/aquarium/.test(await W(() => window.__f1.watch.prompt)), 'prompt at the tank: ' + await W(() => window.__f1.watch.prompt));
+await W(() => window.__f1.watch.interact()); await sleep(300);
+ok(await W(() => window.__f1.watch.ui.panelKind) === 'fish:tank', 'the tank panel opens');
+const ids = await W(() => window.__f1.watch.wallet.fishBag.map((f) => f.id));
+for (const id of ids) await W((id) => window.__f1.watch.panelAction('put:' + id), id);
+ok(await W(() => window.__f1.watch.wallet.here.tank.length) === 2, 'both fish are in the tank');
+await W(() => window.__f1.watch.ui.hidePanel());
+await W(() => { const w = window.__f1.watch; w.walker.yaw = -Math.PI / 2; });
+await sleep(1500);
+await page.screenshot({ path: join(outDir, 'fishing-aquarium.png') });
+ok(errs.length === 0, 'no page errors ' + errs.join('|'));
+console.log(`fishing e2e: ${pass} pass, ${fail} fail`);
+await browser.close(); server.kill();
+process.exit(fail ? 1 : 0);

@@ -221,6 +221,7 @@ export function homeSpawn(plan: Plan): { x: number; y: number; yaw: number } {
 }
 
 /** One furniture piece in its own frame: centred on (0,0), floor at z=0, front facing +y (rotation 0). */
+const mix3 = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 function addFurniture(b: MeshBuilder, kind: FurnitureKind, w: number, d: number, on: boolean): void {
   const def = furnitureDef(kind)!;
   const c = hex(def.color);
@@ -323,6 +324,20 @@ function addFurniture(b: MeshBuilder, kind: FurnitureKind, w: number, d: number,
       b.box(0, d / 2 + 0.7, 0.18, 1.6, 0.9, 0.36, hex(0xb8b0a0)); // sun deck step
       b.box(w / 2 - 1.3, d / 2 + 0.7, 0.3, 0.5, 0.2, 0.1, hex(0xe0e0e0));
       break;
+    case 'aquarium': {
+      const glass = hex(0x9fd0e8);
+      b.box(0, 0, 0.35, w, d, 0.7, hex(0x2a2f36)); // the cabinet
+      b.box(0, 0, 0.73, w + 0.04, d + 0.04, 0.06, hex(0x1a1c20));
+      b.box(0, 0, 0.82, w - 0.1, d - 0.1, 0.12, hex(0xd8c9a0)); // gravel
+      b.box(0, -d / 2 + 0.06, 1.3, w - 0.1, 0.02, 0.9, mix3(glass, hex(0x3a8ab8), 0.5)); // the back pane
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) b.box(sx * (w / 2 - 0.03), sy * (d / 2 - 0.03), 1.3, 0.05, 0.05, 0.9, hex(0x1a1c20)); // corner posts
+      b.box(0, 0, 1.78, w + 0.04, d + 0.04, 0.06, hex(0x1a1c20)); // the hood
+      b.box(0, d / 2 - 0.06, 1.75, w * 0.6, 0.03, 0.03, hex(0xffffe0)); // light strip
+      b.cone(-w * 0.3, 0.1, 0.88, 0.14, 0.5, 6, hex(0x2f8a3c));
+      b.cone(w * 0.28, 0.15, 0.88, 0.11, 0.4, 6, hex(0x3aa04a));
+      b.cone(w * 0.05, -0.2, 0.88, 0.09, 0.3, 6, hex(0xd8606a)); // coral
+      break;
+    }
     case 'hottub':
       b.cylinderZ(0, 0, 0, w / 2, 0.8, 16, c);
       b.cylinderZ(0, 0, 0.78, w / 2 - 0.12, 0.04, 16, hex(0x6ac8e8));
