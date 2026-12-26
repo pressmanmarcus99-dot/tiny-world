@@ -1053,18 +1053,26 @@ export class ParkSim {
       const target=ball.z>.35||Math.hypot(ball.vx,ball.vy)>1.5?landing(ball):{x:ball.x,y:ball.y};
       if(sport==='football'){
         const dir=team==='A'?1:-1;
+        const role=this.roles.football.get(b.id) ?? '';
         if(ball.h===b.id){
           const goal=team==='A'?FOOT.goalRed:FOOT.goalBlue;
           if(!this.fb.live && this.fb.snapper===b.id && this.cool(`botsnap${b.id}`,.9)) this.act(b.id,b,{a:'act',power:.5});
-          else if(this.fb.live) { move(b,goal-dir*1.2,b.y,5.2); if(Math.abs(b.x-goal)<1.4)this.touchdown(b.id,team); }
+          else if(this.fb.live && role==='QB' && this.cool(`botpass${b.id}`,1.8)) {
+            const receiver=[...this.roster.football].filter(([pid,t])=>t===team&&pid!==b.id&&['WR','RB'].includes(this.roles.football.get(pid)??'')).map(([pid])=>this.person(pid)).filter((v):v is ParkPerson=>!!v).sort((a,b)=>Math.hypot(a.x-b.x,a.y-b.y)-Math.hypot(a.x-b.x,a.y-b.y))[0];
+            if(receiver) this.act(b.id,b,{a:'act',power:.62,tx:receiver.x+dir*3,ty:receiver.y});
+            else move(b,goal-dir*1.2,b.y,4.8);
+          } else if(this.fb.live) { move(b,goal-dir*1.2,b.y,5.2); if(Math.abs(b.x-goal)<1.4)this.touchdown(b.id,team); }
         }else if(holder&&ownHolder){
-          // Receivers spread into lanes instead of crowding the ball carrier.
-          const lane=(Math.abs(b.id)%3)-1;move(b,holder.x+dir*(5+Math.abs(lane)*2),holder.y+lane*4,4.0);
+          // Receivers run routes based on their assigned role; backs provide a short outlet.
+          const lane=(Math.abs(b.id)%3)-1;
+          const depth=role==='WR'?10:role==='RB'?4:6;
+          move(b,holder.x+dir*depth,holder.y+lane*(role==='WR'?5:3),4.2);
         }else if(holder){
-          // Defenders pursue the actual carrier and close the angle.
           move(b,holder.x,holder.y,5.0);
         }else if(this.fb.live||this.fb.air){
           move(b,target.x,target.y,5.0);
+        }else if(role==='Center'){
+          move(b,this.fb.los.x,this.fb.los.y,4.2);
         }else{
           const lane=(Math.abs(b.id)%3)-1;move(b,this.fb.los.x+(team===this.fb.poss?dir*2:-dir*1),this.fb.los.y+lane*3,3.4);
         }
