@@ -13,19 +13,33 @@ const INSTRUMENTS: Array<{ name: Instrument; price: number; tune: number; tone: 
 ];
 const displayInstrument = (name: Instrument): string => 'Electric ' + name;
 const SONGS: Sheet[] = [
-  { id: 'twinkle-star', title: 'Twinkle, Twinkle, Little Star', bpm: 108, giftable: true, parts: {
-    Flute: [0,0,4,4,5,5,4,3,3,2,2,1,1,0], Trumpet: [0,0,4,4,5,5,4,3,3,2,2,1,1,0],
-    Guitar: [0,4,7,4,0,4,7,4,3,6,8,6,3,6,8,6], Trombone: [0,4,0,4,5,0,5,0,3,2,1,0], Drums: [0,4,0,4,0,4,0,4,0,4,0,4,0,4],
+  { id: 'livescape-theme', title: 'Livescape — Main Theme', bpm: 104, giftable: true, parts: {
+    Flute: [0,2,4,7,6,4,2,4,5,7,8,7,5,4,2,0,2,4,5,4,2,0],
+    Trumpet: [0,0,4,4,5,7,5,4,2,2,4,5,7,5,4,2,0,2,4,2,0],
+    Trombone: [0,4,0,4,2,5,2,5,0,4,0,4,2,5,2,5,0,0],
+    Guitar: [0,4,7,4,2,5,8,5,0,4,7,4,2,5,8,5,0,4,7,8,7,4],
+    Drums: [0,4,0,4,1,4,0,4,0,4,1,4,0,4,0,4,1,4,0,4,0,4],
   } },
-  { id: 'mary-lamb', title: 'Mary Had a Little Lamb', bpm: 116, giftable: true, parts: {
-    Flute: [2,1,0,1,2,2,2,1,1,1,2,4,4,2,1,0,1,2,2,2,2,1,1,2,1,0],
-    Trumpet: [2,1,0,1,2,2,2,1,1,1,2,4,4,2,1,0,1,2,2,2,2,1,1,2,1,0],
-    Guitar: [0,4,7,4,0,4,7,4,2,5,8,5,2,5,8,5], Trombone: [0,0,2,0,1,0,2,0,0,0,4,0], Drums: [0,4,0,4,0,4,0,4,0,4,0,4],
+  { id: 'harborview-sunrise', title: 'Harborview Sunrise', bpm: 92, giftable: true, parts: {
+    Flute: [0,2,4,5,4,2,0,2,4,7,5,4,2,4,5,7,8,7,5,4],
+    Trumpet: [0,0,2,4,4,5,4,2,0,0,2,4,5,4,2,0],
+    Trombone: [0,4,0,2,0,4,0,2,0,5,0,4,0,2,0,0],
+    Guitar: [0,4,7,4,0,4,7,4,2,5,8,5,2,5,8,5],
+    Drums: [0,4,0,4,0,4,0,4,0,4,0,4,0,4,0,4],
   } },
-  { id: 'london-bridge', title: 'London Bridge Is Falling Down', bpm: 120, giftable: true, parts: {
-    Flute: [4,3,2,3,4,4,4,3,3,3,4,5,5,4,3,2,3,4,4,4],
-    Trumpet: [4,3,2,3,4,4,4,3,3,3,4,5,5,4,3,2,3,4,4,4],
-    Guitar: [0,3,7,3,0,3,7,3,2,5,8,5,2,5,8,5], Trombone: [0,0,4,0,3,0,2,0,0,0,4,0], Drums: [0,4,0,4,0,4,0,4,0,4,0,4],
+  { id: 'neon-after-dark', title: 'Neon After Dark', bpm: 126, giftable: true, parts: {
+    Flute: [7,5,4,2,4,5,7,8,7,5,4,2,0,2,4,7,5,4,2,0],
+    Trumpet: [7,7,5,4,5,7,8,7,5,4,2,4,5,7,5,4],
+    Trombone: [0,0,5,0,4,0,2,0,0,0,5,0,4,0,2,0],
+    Guitar: [0,3,7,3,0,3,7,3,2,5,8,5,2,5,8,5],
+    Drums: [0,4,1,4,0,4,1,4,0,4,1,4,0,4,1,4,0,4,1,4],
+  } },
+  { id: 'rainy-day-drive', title: 'Rainy Day Drive', bpm: 84, giftable: true, parts: {
+    Flute: [4,2,0,2,4,5,4,2,0,2,4,7,5,4,2,0,2,4,2,0],
+    Trumpet: [4,4,2,0,2,4,5,4,2,0,0,2,4,2,0],
+    Trombone: [0,0,4,0,2,0,0,0,4,0,2,0,0,0],
+    Guitar: [0,4,7,4,2,5,8,5,0,4,7,4,2,5,8,5],
+    Drums: [0,4,0,4,0,4,0,4,0,4,0,4],
   } },
 ];
 const FREQ = [261.63, 293.66, 329.63, 349.23, 392, 440, 493.88, 523.25, 587.33];
@@ -37,7 +51,7 @@ const starter: Sheet = { id: 'ode-joy', title: 'Ode to Joy (public domain)', bpm
   Guitar: [0,4,7,4,0,4,7,4,2,5,9,5,2,5,9,5],
   Drums: [0,4,0,4,0,4,0,4,0,4,0,4,0,4,0,4],
 } };
-const emptySave = (): MusicSave => ({ owned: [], condition: { Drums: 100, Guitar: 100, Trumpet: 100, Trombone: 100, Flute: 100 }, stand: false, sheets: [{ ...starter, parts: { ...starter.parts } }] });
+const emptySave = (): MusicSave => ({ owned: [], condition: { Drums: 100, Guitar: 100, Trumpet: 100, Trombone: 100, Flute: 100 }, stand: false, sheets: [] });
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', value = ''): HTMLElementTagNameMap[K] => {
   const n = document.createElement(tag); if (cls) n.className = cls; if (value) n.textContent = value; return n;
 };
@@ -61,6 +75,7 @@ export class MusicSystem {
     try {
       const raw = localStorage.getItem('livescape.music.v1');
       this.data = raw ? { ...emptySave(), ...JSON.parse(raw) } : emptySave();
+      this.data.sheets = (this.data.sheets ?? []).filter(s => !['ode-joy','twinkle-star','mary-lamb','london-bridge'].includes(s.id));
     } catch { this.data = emptySave(); }
     this.root = el('div', 'livescape-music');
     this.root.style.cssText = 'position:fixed;inset:6% 8%;z-index:10020;display:none;overflow:auto;background:rgba(13,20,31,.97);color:#f6f7fb;border:1px solid #8294a8;border-radius:16px;padding:22px;font:15px system-ui;box-shadow:0 20px 80px #000b';
@@ -110,7 +125,7 @@ export class MusicSystem {
     this.root.append(el('p', '', 'Buy songs to add their arrangements to your music bag.'));
     for (const song of SONGS) {
       const owned = this.data.sheets.some(s => s.id === song.id);
-      const price = song.id === 'twinkle-star' ? 350 : song.id === 'mary-lamb' ? 500 : 650;
+      const price = song.id === 'livescape-theme' ? 1200 : song.id === 'harborview-sunrise' ? 700 : song.id === 'neon-after-dark' ? 900 : 800;
       const row = el('div'); row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px;border-bottom:1px solid #405064';
       row.append(el('span', '', song.title + ' - $' + price.toLocaleString()));
       row.append(this.button(owned ? 'OWNED' : 'BUY SHEET', () => {
@@ -201,7 +216,7 @@ export class MusicSystem {
     for(let j=0;j<5;j++) staff.append(make('line',{x1:'18',x2:String(Math.max(740,notes.length*42+20)),y1:String(42+j*12),y2:String(42+j*12),stroke:'#202020','stroke-width':'1.4'}));
     const clef=make('text',{x:'20',y:'98','font-size':'58','font-family':'serif',fill:'#111'}); clef.textContent='𝄞'; staff.append(clef);
     const heads:SVGElement[]=[];
-    notes.forEach((n,i)=>{const x=76+i*42,y=90-(n%9)*6;const stem=make('line',{x1:String(x+7),x2:String(x+7),y1:String(y),y2:String(y-34),stroke:'#111','stroke-width':'1.7'});const note=make('ellipse',{cx:String(x),cy:String(y),rx:'7',ry:'5',fill:'#111',transform:`rotate(-18 ${x} ${y})`});staff.append(stem,note);heads.push(note);});
+    notes.forEach((n,i)=>{const x=76+i*42,y=90-(n%9)*6;const stem=make('line',{x1:String(x+7),x2:String(x+7),y1:String(y),y2:String(y-34),stroke:'#111','stroke-width':'1.7'});const note=make('ellipse',{cx:String(x),cy:String(y),rx:'7',ry:'5',fill:'#111',transform:`rotate(-18 ${x} ${y})`});const numeral=make('text',{x:String(x),y:'137','font-size':'11','font-family':'system-ui','text-anchor':'middle',fill:'#26364b'});numeral.textContent=String((n%9)+1);staff.append(stem,note,numeral);heads.push(note);});
     const playhead=make('line',{x1:'76',x2:'76',y1:'30',y2:'112',stroke:'#e11d48','stroke-width':'2'});staff.append(playhead);
     const hint=el('small','','Use 1–9 in time. Shift+number plays one octave higher.');hint.style.cssText='display:block;margin-top:6px;color:#475569';
     bar.append(head,staff,hint);document.body.append(bar);
