@@ -33,27 +33,41 @@ function setupLivescapeTitle(): void {
   let musicDone = false;
   let needsGesture = false;
   let gameStarted = false;
+  let fallbackTimer = 0;
 
   const updateButton = (): void => {
-    if (!loadingDone || gameStarted) return;
-    if (!musicDone) {
-      button.disabled = !needsGesture;
-      button.textContent = needsGesture ? 'PLAY SUNSET & MUSIC' : 'MUSIC PLAYING…';
+    if (gameStarted) return;
+    // Keep the control visible throughout the sunset, including while audio plays.
+    button.classList.add('ready');
+    if (!loadingDone) {
+      button.disabled = true;
+      button.textContent = 'GETTING READY…';
       return;
     }
     button.disabled = false;
-    button.textContent = 'START GAME';
-    button.classList.add('ready');
+    if (musicDone) {
+      button.textContent = 'START GAME';
+    } else if (needsGesture) {
+      button.textContent = 'PLAY SUNSET & MUSIC';
+    } else {
+      button.textContent = 'SKIP TO GAME';
+    }
   };
 
   const finishMusic = (): void => {
+    if (musicDone) return;
     musicDone = true;
     needsGesture = false;
+    if (fallbackTimer) window.clearTimeout(fallbackTimer);
     updateButton();
   };
 
   music.addEventListener('ended', finishMusic, { once: true });
   music.addEventListener('error', finishMusic, { once: true });
+  music.addEventListener('timeupdate', () => {
+    if (Number.isFinite(music.duration) && music.duration > 0 &&
+        music.currentTime >= music.duration - 0.2) finishMusic();
+  });
 
   window.setTimeout(() => {
     brand.classList.remove('active');
@@ -63,9 +77,19 @@ function setupLivescapeTitle(): void {
   window.setTimeout(() => {
     credit.classList.remove('active');
     menu.classList.add('active');
-    // Start the soundtrack as the sunset appears. If autoplay is blocked,
-    // the player can tap the button once to begin the soundtrack.
-    void music.play().catch(() => {
+    updateButton();
+    // If metadata loads, use the real track length as a backup for a missed ended event.
+    const startFallback = (): void => {
+      if (Number.isFinite(music.duration) && music.duration > 0) {
+        fallbackTimer = window.setTimeout(finishMusic, music.duration * 1000 + 2500);
+      }
+    };
+    music.addEventListener('loadedmetadata', startFallback, { once: true });
+    void music.play().then(() => {
+      needsGesture = false;
+      updateButton();
+      startFallback();
+    }).catch(() => {
       needsGesture = true;
       updateButton();
     });
@@ -91,18 +115,22 @@ function setupLivescapeTitle(): void {
   }, 5000);
 
   button.addEventListener('click', () => {
-    if (gameStarted || button.disabled) return;
-
+    if (gameStarted || button.disabled || !loadingDone) return;
     if (!musicDone && needsGesture) {
-      // This click is only to satisfy the browser's audio autoplay policy.
+      // The first click satisfies browser autoplay restrictions.
       needsGesture = false;
-      button.disabled = true;
-      button.textContent = 'MUSIC PLAYING…';
-      void music.play().catch(() => finishMusic());
+      button.textContent = 'SKIP TO GAME';
+      void music.play().then(() => {
+        updateButton();
+        if (Number.isFinite(music.duration) && music.duration > 0) {
+          fallbackTimer = window.setTimeout(finishMusic, music.duration * 1000 + 2500);
+        }
+      }).catch(finishMusic);
       return;
     }
-
-    if (!musicDone || !loadingDone) return;
+    // A visible skip path prevents a failed or stalled media element trapping the player.
+    if (!musicDone) finishMusic();
+    if (!musicDone) return;
     gameStarted = true;
     button.disabled = true;
     root.classList.add('leaving');
