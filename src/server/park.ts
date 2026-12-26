@@ -78,6 +78,8 @@ export class ParkSim {
   readonly balls: Record<BallKind, Ball> = { catch: newBall('catch'), football: newBall('football'), baseball: newBall('baseball'), basket: newBall('basket') };
   readonly members = new Set<number>();
   readonly roster: Record<Sport, Map<number, Team>> = { football: new Map(), baseball: new Map(), basket: new Map() };
+  private roles: Record<Sport, Map<number, string>> = { football: new Map(), baseball: new Map(), basket: new Map() };
+  private battingOrder: Record<Team, Map<number, number>> = { A: new Map(), B: new Map() };
   fb: Football = this.newFootball();
   bb: Baseball = this.newBaseball();
   bk: Basket = this.newBasket();
@@ -100,7 +102,7 @@ export class ParkSim {
 
   /** A person in the park: a real player (their position comes from the world) or Sam, the park regular who plays catch with you. */
   private person(id: number): ParkPerson | null {
-    if (id < 0) return this.bots.find((b) => b.id === id) ?? null;
+    if (id < 0) return this.bots.find((b) => b.id === id) ?? this.sportBots.find((b) => b.id === id) ?? null;
     return this.who(id);
   }
   private everyone(): number[] {
@@ -216,6 +218,22 @@ export class ParkSim {
       case 'botFill':
         if (sport) this.fillBots(sport, m.enabled !== false);
         break;
+      case 'role': {
+        const target = Number(m.player);
+        if (!sport || !Number.isInteger(target) || !this.roster[sport].has(id) || this.roster[sport].get(target) !== this.roster[sport].get(id)) return;
+        const role = String(m.role ?? '');
+        if (sport === 'baseball' && /^bat[1-9]$/.test(role)) {
+          const team = this.roster[sport].get(target)!; const slot = Number(role.slice(3));
+          for (const [pid,n] of this.battingOrder[team]) if (n === slot) this.battingOrder[team].delete(pid);
+          this.battingOrder[team].set(target,slot);
+        } else if (this.validRole(sport,role)) this.roles[sport].set(target,role); else return;
+        const p2=this.person(target), pos=p2?this.rolePosition(sport,target):null;
+        if(p2&&pos){p2.x=pos.x;p2.y=pos.y;p2.yaw=pos.yaw??p2.yaw;}
+        this.event('role',target,{sport,role,...(pos??{})});
+        this.say(`${p2?.name??'Player'} assigned ${role.startsWith('bat')?'batting order #'+role.slice(3):role}.`,sport);
+        if(sport==='baseball') this.bbRoles();
+        break;
+      }
       case 'act':
         this.act(id, p, m);
         break;
@@ -248,6 +266,23 @@ export class ParkSim {
     this.put(b, SPAWN[b.k].x, SPAWN[b.k].y);
     this.say(`${SPORT_NAME[s]}: ready for a new game. Pick teams and start.`, s);
   }
+  private validRole(s: Sport, role: string): boolean {
+    const allowed:Record<Sport,string[]>={football:['QB','C','WR-L','WR-R','RB','LB','CB','S'],baseball:['P','C','1B','2B','SS','3B','LF','CF','RF'],basket:['PG','SG','SF','PF','C']}; return allowed[s].includes(role);
+  }
+  private assignDefaultRoles(s: Sport): void {
+    const defaults:Record<Sport,string[]>={football:['QB','C','WR-L','WR-R','RB','LB','CB','S'],baseball:['P','C','1B','2B','SS','3B','LF','CF','RF'],basket:['PG','SG','SF','PF','C']};
+    for(const team of ['A','B'] as Team[]){const ids=[...this.roster[s]].filter(([,t])=>t===team).map(([id])=>id);ids.forEach((id,i)=>{if(!this.roles[s].has(id))this.roles[s].set(id,defaults[s][i%defaults[s].length]);});if(s==='baseball')ids.forEach((id,i)=>{if(!this.battingOrder[team].has(id))this.battingOrder[team].set(id,i+1);});}
+    for(const [id] of this.roster[s]){const p=this.person(id),pos=p?this.rolePosition(s,id):null;if(p&&pos){p.x=pos.x;p.y=pos.y;p.yaw=pos.yaw??p.yaw;}}
+  }
+  private roleOf(s:Sport,id:number):string{return this.roles[s].get(id)??'';}
+  private rolePosition(s:Sport,id:number):{x:number;y:number;yaw?:number}|null{
+    const team=this.team(id,s);if(!team)return null;const role=this.roleOf(s,id),dir=team==='A'?1:-1;
+    if(s==='football'){const f=this.fb,x=f.los.x,y=f.los.y;const m:Record<string,{x:number;y:number}>={C:{x:x-dir*.5,y},QB:{x:x-dir*4,y},'WR-L':{x:x+dir*4,y:y-8},'WR-R':{x:x+dir*4,y:y+8},RB:{x:x-dir*3,y:y+3},LB:{x:x-dir*2,y:y-4},CB:{x:x+dir*2,y:y+5},S:{x:x+dir*7,y}};const p=m[role];return p?{...p,yaw:team==='A'?0:Math.PI}:null;}
+    if(s==='baseball'){const m:Record<string,{x:number;y:number}>={P:MOUND,C:{x:DIA.hx,y:DIA.hy-1.7},'1B':{x:BASES[0].x+2,y:BASES[0].y},'2B':{x:BASES[1].x,y:BASES[1].y+2},SS:{x:DIA.hx-5,y:DIA.hy+17},'3B':{x:BASES[2].x-2,y:BASES[2].y},LF:{x:DIA.hx-20,y:DIA.hy+19},CF:{x:DIA.hx,y:DIA.hy+27},RF:{x:DIA.hx+20,y:DIA.hy+19}};const p=m[role];return p?{...p,yaw:Math.atan2(DIA.hy-p.y,DIA.hx-p.x)}:null;}
+    const m:Record<string,{x:number;y:number}>={PG:{x:COURT_C.x-dir*5,y:COURT_C.y},SG:{x:COURT_C.x-dir*2,y:COURT_C.y-4},SF:{x:COURT_C.x+dir*2,y:COURT_C.y+4},PF:{x:COURT_C.x+dir*4,y:COURT_C.y-3},C:{x:COURT_C.x+dir*6,y:COURT_C.y+3}};const p=m[role];return p?{...p,yaw:team==='A'?0:Math.PI}:null;
+  }
+  private snapperFor(team:Team):number{const ids=[...this.roster.football].filter(([,t])=>t===team).map(([id])=>id);return ids.find(id=>this.roleOf('football',id)==='C')??ids[0]??0;}
+  private battingIds(team:Team):number[]{return [...this.roster.baseball].filter(([,t])=>t===team).map(([id])=>id).sort((a,b)=>(this.battingOrder[team].get(a)??99)-(this.battingOrder[team].get(b)??99)||a-b);}
   private fillBots(s: Sport, enabled: boolean): void {
     if (this.stage(s) === 'play') { this.say('Bot fill can only be changed before the game starts.', s); return; }
     this.botFill[s] = enabled;
@@ -262,7 +297,8 @@ export class ParkSim {
         bot.home = { x: bot.x, y: bot.y }; this.sportBots.push(bot); this.roster[s].set(id, team);
       }
     }
-    this.say(enabled ? `${SPORT_NAME[s]}: bot fill enabled. Six computer players joined.` : `${SPORT_NAME[s]}: bot fill disabled.`, s);
+    if(enabled)this.assignDefaultRoles(s);
+    this.say(enabled ? `${SPORT_NAME[s]}: six computer players joined. Press R to assign positions and roles.` : `${SPORT_NAME[s]}: bot fill disabled.`, s);
     this.rosterChanged(s);
   }
   private start(id: number, s: Sport): void {
@@ -271,6 +307,7 @@ export class ParkSim {
     if (!this.roster[s].has(id)) return void this.send(id, { type: 'pkEv', e: 'say', text: 'Join a team first.' });
     if (!teams.includes('A') || !teams.includes('B')) return void this.send(id, { type: 'pkEv', e: 'say', text: 'Both teams need at least one player.' });
     this.resetGame(s);
+    this.assignDefaultRoles(s);
     this.setStage(s, 'play');
     if (s === 'football') {
       const winner: Team = this.rng() <= 0.5 ? 'A' : 'B';
@@ -305,6 +342,7 @@ export class ParkSim {
     if (d0 > 48) (tx = p.x + ((tx - p.x) / d0) * 48), (ty = p.y + ((ty - p.y) / d0) * 48);
     tx = Math.max(PARK.x0 + 1, Math.min(PARK.x1 - 1, tx));
     ty = Math.max(PARK.y0 + 1, Math.min(PARK.y1 - 1, ty));
+    if (m.mode === 'snap') return void this.snap(id,p,power);
     if (m.mode === 'swing' || m.mode === 'pull' || m.mode === 'opposite') return void this.swing(id, p, m.mode);
     if (m.mode === 'fieldGoal') return void this.fieldGoal(id, p);
     if (m.mode === 'punt') return void this.punt(id, p);
@@ -535,10 +573,7 @@ export class ParkSim {
       bd = d;
     }
     if (!best) return false;
-    if (b.k === 'football' && this.fb.st === 'play' && !this.fb.live && !this.fb.air && !this.fb.try) {
-      const foul = this.checkSnapFouls(); if (foul) { const dir=this.fb.poss==='A'?1:-1; this.fb.los.x=Math.max(FOOT.x0+1,Math.min(FOOT.x1-1,this.fb.los.x-dir*5)); this.fb.fd=this.fb.los.x+dir*12; this.put(b,this.fb.los.x,this.fb.los.y); this.say(foul,'football'); this.event('penalty',best.id,{sport:'football',kind:foul.startsWith('False')?'falseStart':'offside'}); return false; }
-      this.fb.snapper = best.id; this.say(`${this.person(best.id)?.name ?? 'Player'} snaps the ball.`, 'football');
-    }
+    if (b.k === 'football' && this.fb.st === 'play' && !this.fb.live && !this.fb.air && !this.fb.kickoff) return false;
     this.take(best.id, b);
     this.onCatch(best.id, b, air);
     return true;
@@ -574,6 +609,7 @@ export class ParkSim {
       if (wasKickoff || (caught && t !== f.poss)) {
         f.los = { x: r2(b.x), y: r2(b.y) }; f.fd = b.x + (t === 'A' ? 12 : -12);
       }
+      if(wasKickoff) f.snapper=this.snapperFor(t);
       if (caught && t !== f.poss) {
         f.poss = t; f.try = false; f.down = 1;
         f.los = { x: r2(b.x), y: r2(b.y) }; f.fd = b.x + (t === 'A' ? 12 : -12);
@@ -637,6 +673,12 @@ export class ParkSim {
         this.say(touchback ? `Touchback. ${TEAM_NAME[f.poss]} ball at the 20.` : `Punt downed. ${TEAM_NAME[f.poss]} take over at the spot.`, 'football');
       } else { this.say('Incomplete pass.', 'football'); this.endDown(ball, { id: 0, name: '', x: f.los.x, y: f.los.y }, null); }
     }
+  }
+  private snap(id:number,p:ParkPerson,power:number):void{
+    const f=this.fb,ball=this.balls.football,team=this.team(id,'football');if(f.st!=='play'||f.live||f.air||f.kickoff||!team||team!==f.poss||id!==f.snapper)return;
+    const foul=this.checkSnapFouls();if(foul){const dir=team==='A'?1:-1;f.los.x=Math.max(FOOT.x0+1,Math.min(FOOT.x1-1,f.los.x-dir*5));f.fd=f.los.x+dir*12;this.put(ball,f.los.x,f.los.y);this.say(foul,'football');this.event('penalty',id,{sport:'football',kind:foul.startsWith('False')?'falseStart':'offside'});return;}
+    const qb=[...this.roster.football].filter(([pid,t])=>t===team&&pid!==id&&this.roleOf('football',pid)==='QB').map(([pid])=>this.person(pid)).find((v):v is ParkPerson=>!!v);const dir=team==='A'?1:-1;const target=qb??{x:p.x-dir*(2.5+power*3.5),y:p.y};const hand={x:p.x+Math.cos(p.yaw)*.25,y:p.y+Math.sin(p.yaw)*.25,z:.55};
+    ball.h=0;ball.x=hand.x;ball.y=hand.y;ball.z=hand.z;ball.by=id;ball.at=this.clock;ball.bounces=0;const t=Math.max(.25,Math.min(.8,.3+power*.45));const v=launch(hand,{x:target.x,y:target.y,z:1.05},t);ball.vx=v.vx;ball.vy=v.vy;ball.vz=v.vz;f.live=true;f.air=true;this.say(`${p.name} snaps the ball!`,'football');this.event('snap',id,{sport:'football',target:qb?.id??0});
   }
   private kickoff(receiving: Team): void {
     const f=this.fb, ball=this.balls.football; f.poss=receiving; f.down=1; f.live=false; f.air=true; f.punt=false; f.kickoff=true; f.try=false; f.snapper=0;
@@ -705,15 +747,14 @@ export class ParkSim {
       text += ' Turnover on downs.';
     }
     f.los = { x, y };
+    f.snapper=this.snapperFor(f.poss);
     this.put(ball, x, y);
     this.say(`${text} ${TEAM_NAME[f.poss]} ball, down ${f.down}.`.trim(), 'football');
     this.event('down', at.id);
   }
 
   // ------------------------------------------------------------------ baseball
-  private idsOf(t: Team): number[] {
-    return [...this.roster.baseball].filter(([, x]) => x === t).map(([id]) => id).sort((a, b) => a - b);
-  }
+  private idsOf(t: Team): number[] { return this.battingIds(t); }
   private bbRoles(): void {
     const bb = this.bb;
     const batTeam: Team = bb.top ? 'A' : 'B';
@@ -726,9 +767,7 @@ export class ParkSim {
   private bbNextBatter(): void {
     const bb = this.bb;
     const t: Team = bb.top ? 'A' : 'B';
-    const bat = this.idsOf(t);
-    const free = bat.filter((id) => !bb.runners.some((r) => r.id === id));
-    const pool = free.length ? free : bat;
+    const pool = this.idsOf(t);
     bb.batter = pool.length ? pool[bb.order[t]++ % pool.length] : 0;
     bb.balls = 0;
     bb.strikes = 0;
@@ -798,6 +837,7 @@ export class ParkSim {
     const bb = this.bb;
     const ball = this.balls.baseball;
     if (bb.phase === 'wait' && !bb.batter) this.bbRoles();
+    if(bb.phase==='wait'&&bb.pitcher){const pitcher=this.person(bb.pitcher);if(pitcher&&this.roleOf('baseball',bb.pitcher)==='P'&&Math.hypot(pitcher.x-MOUND.x,pitcher.y-MOUND.y)>1.5){pitcher.x=MOUND.x;pitcher.y=MOUND.y;}}
     if (bb.phase === 'pitch' && !ball.h) {
       const crossed = ball.y <= DIA.hy + 0.3;
       if (bb.swingT > 0 && Math.abs(ball.x - DIA.hx) < 1.1 && Math.abs(ball.y - (DIA.hy + 0.3)) < 1.3 && ball.z > 0.2 && ball.z < 1.95 && !bb.swung) {
@@ -1023,13 +1063,15 @@ export class ParkSim {
       const sport = SPORTS.find((s) => this.roster[s].has(b.id)); if (!sport || this.stage(sport) !== 'play') continue;
       const team = this.team(b.id, sport)!; const ball = this.ballOf(sport); const holder = ball.h ? this.person(ball.h) : null;
       if (sport === 'football') {
+        if(this.fb.st==='play'&&!this.fb.live&&!this.fb.air&&!this.fb.kickoff&&this.fb.snapper===b.id){const target=this.rolePosition('football',b.id);if(target)move(b,target.x,target.y,4.5);if(Math.hypot(b.x-this.fb.los.x,b.y-this.fb.los.y)<1.2&&this.cool(`botsnap${b.id}`,1.2))this.snap(b.id,b,.55);continue;}
         if (ball.h === b.id) {
           const dir = team === 'A' ? 1 : -1; move(b, b.x + dir * 8, b.y + (this.rng() - .5) * 2, 4.5);
           if (Math.abs(b.x - (team === 'A' ? FOOT.goalRed : FOOT.goalBlue)) < 3) this.touchdown(b.id, team);
         } else if (holder && this.team(holder.id, sport) === team) {
-          const dir = team === 'A' ? 1 : -1; move(b, holder.x + dir * (3 + Math.abs(b.id % 3)), holder.y + (b.id % 2 ? 3 : -3), 3.7);
-        } else if (holder) move(b, holder.x, holder.y, 4.2);
-        else move(b, this.fb.los.x + (team === 'A' ? 2 : -2), this.fb.los.y + (b.id % 3 - 1) * 3, 3.0);
+          const dir=team==='A'?1:-1;const role=this.roleOf('football',b.id);const route=role==='WR-L'?{x:holder.x+dir*12,y:holder.y-7}:role==='WR-R'?{x:holder.x+dir*12,y:holder.y+7}:role==='RB'?{x:holder.x+dir*5,y:holder.y+3}:{x:holder.x+dir*7,y:holder.y+(b.id%2?4:-4)};move(b,route.x,route.y,4.1);
+        } else if (holder) {const d=Math.hypot(holder.x-b.x,holder.y-b.y);move(b,holder.x,holder.y,4.5);if(d<2&&this.cool(`bottackle${b.id}`,1.4))this.footballAction(b.id,b,false);}
+        else if(ball.h===0&&(this.fb.live||this.fb.air)){const land=this.landing(ball);move(b,land.x,land.y,4.8);}
+        else {const pos=this.rolePosition('football',b.id);if(pos)move(b,pos.x,pos.y,3.4);else move(b,this.fb.los.x+(team==='A'?2:-2),this.fb.los.y+(b.id%3-1)*3,3.0);}
       } else if (sport === 'basket') {
         if (ball.h === b.id) {
           const hoop = HOOPS[team]; const d = Math.hypot(hoop.x - b.x, hoop.y - b.y);
@@ -1042,12 +1084,14 @@ export class ParkSim {
           move(b, MOUND.x, MOUND.y, 3.8);
           if (ball.h === b.id && this.cool(`botpitch${b.id}`, 1.0)) this.pitch(b.id, ball, { x: b.x, y: b.y, z: 1.5 }, .55);
         } else if (this.bb.st === 'play' && this.bb.batter === b.id && this.bb.phase === 'pitch') {
-          if (ball.y > DIA.hy + 2.2 && ball.y < DIA.hy + 8 && Math.abs(ball.x-DIA.hx)<2.2) this.bb.swingT = .45;
-          move(b, BATTER_BOX.x, BATTER_BOX.y, 1.8);
+          move(b,BATTER_BOX.x,BATTER_BOX.y,4.2);
+          if(ball.y>DIA.hy+1.2&&ball.y<DIA.hy+7&&Math.abs(ball.x-DIA.hx)<2.4&&ball.z>.25&&ball.z<2.0){this.bb.swingT=.48;this.bb.swung=true;this.hit(b.id,ball);}
+        }
         } else if (this.bb.runners.some((r) => r.id === b.id)) {
           const runner=this.bb.runners.find((r)=>r.id===b.id)!; const base=BASES[Math.min(3,runner.last)]; move(b,base.x,base.y,4.0);
-        } else if (this.bb.phase === 'live' && !ball.h) move(b, ball.x, ball.y, 4.2);
-        else move(b, b.home.x, b.home.y, 2.5);
+        } else if (this.bb.phase === 'live' && !ball.h && this.team(b.id,'baseball')===(this.bb.top?'B':'A')) {const land=this.landing(ball);move(b,land.x,land.y,5.0);}
+        else if(this.bb.st==='play'&&this.bb.phase==='wait'&&this.bb.pitcher===b.id){move(b,MOUND.x,MOUND.y,4.2);if(ball.h===b.id&&this.cool(`botpitch${b.id}`,1.2))this.pitch(b.id,ball,{x:b.x,y:b.y,z:1.5},.58);}
+        else {const pos=this.rolePosition('baseball',b.id);if(pos)move(b,pos.x,pos.y,3.2);else move(b,b.home.x,b.home.y,2.5);}
       }
     }
   }
@@ -1066,6 +1110,8 @@ export class ParkSim {
       sam: [...this.samPlayers],
       botFill: { ...this.botFill },
       roster: Object.fromEntries(SPORTS.map((s) => [s, [...this.roster[s]]])),
+      roles: Object.fromEntries(SPORTS.map((s) => [s,[...this.roles[s]]])),
+      battingOrder: {A:[...this.battingOrder.A],B:[...this.battingOrder.B]},
       football: { st: this.fb.st, a: this.fb.a, b: this.fb.b, poss: this.fb.poss, down: this.fb.down, fd: n(this.fb.fd), clock: Math.max(0, Math.ceil(this.fb.clock)), live: this.fb.live, try: this.fb.try, kickoff: this.fb.kickoff, snapper: this.fb.snapper, msg: this.msgs.football },
       baseball: { st: this.bb.st, a: this.bb.a, b: this.bb.b, inning: this.bb.inning, top: this.bb.top, outs: this.bb.outs, balls: this.bb.balls, strikes: this.bb.strikes, phase: this.bb.phase, batter: this.bb.batter, pitcher: this.bb.pitcher, runners: this.bb.runners.map((r) => [r.id, r.last]), msg: this.msgs.baseball },
       basket: { st: this.bk.st, a: this.bk.a, b: this.bk.b, clock: Math.max(0, Math.ceil(this.bk.clock)), restrict: this.bk.restrict, msg: this.msgs.basket },
