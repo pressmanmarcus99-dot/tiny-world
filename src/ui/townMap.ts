@@ -149,8 +149,6 @@ export class TownMap {
       ctx.beginPath();
       road.line.forEach(([x,y], i) => { const p = pt(x,y); if (i===0) ctx.moveTo(p[0],p[1]); else ctx.lineTo(p[0],p[1]); });
       ctx.strokeStyle = '#4b5357'; ctx.lineWidth = Math.max(detailed ? 6 : 3, road.w * scale * .62); ctx.stroke();
-      if (detailed) {
-      }
     }
     // Waterfront/bay silhouette and piers, based on the harbour area.
     ctx.fillStyle = '#28677d';
