@@ -67,7 +67,10 @@ export class ParkClient {
   private sm = new Map<number, Sm>();
   private bots = new Map<number, { x: number; y: number; yaw: number; name: string; moving: boolean }>();
   private anim = new Map<number, Anim>();
-  private charge: { t: number; held: BallKind } | null = null;
+  private charge: { t: number; held: BallKind; action?: 'snap' } | null = null;
+  private roleSport: Sport | null = null;
+  private roleTarget = 0;
+  private snapPositionKey = '';
   private fireCool = 0;
   private panelSport: Sport | null = null;
   private panelKey = '';
@@ -165,14 +168,17 @@ export class ParkClient {
   onKeyDown(code: string): boolean {
     if (!this.active) return false;
     this.wake();
+    if (code === 'KeyR') { const sport=this.mySport(); if(sport)this.openRoles(sport); else this.ctx.toast('Join a team at a scoreboard before assigning roles.',2200); return true; }
     if (code === 'Space') {
       if (this.charge) return true;
+      const f=this.snap?.football; if(this.mySport()==='football'&&f?.st==='play'&&!f.live&&!f.kickoff&&f.snapper===this.me){this.charge={t:0,held:'football',action:'snap'};return true;}
       const h = this.holding();
       if (h) this.charge = { t: 0, held: h.k };
       else this.noBall();
       return true;
     }
     if (code === 'KeyQ') {
+      const f=this.snap?.football; if(this.mySport()==='football'&&f?.st==='play'&&!f.live&&!f.kickoff&&f.snapper===this.me){this.ctx.net.sendPark({a:'act',mode:'snap',power:.45});return true;}
       const h = this.holding();
       if (h) this.fire(h, 0.45, true);
       else this.noBall();
@@ -198,10 +204,9 @@ export class ParkClient {
   }
   onKeyUp(code: string): void {
     if (code !== 'Space' || !this.charge) return;
-    const h = this.balls[this.charge.held];
-    const power = Math.max(0.12, Math.min(1, this.charge.t / CHARGE_TIME));
-    this.charge = null;
-    if (h.h === this.me) this.fire(h, power, false);
+    const charge=this.charge; const power=Math.max(0.12,Math.min(1,charge.t/CHARGE_TIME)); this.charge=null;
+    if(charge.action==='snap'){this.ctx.net.sendPark({a:'act',mode:'snap',power});return;}
+    const h=this.balls[charge.held]; if(h.h===this.me)this.fire(h,power,false);
   }
   private wake(): void {
     if (!this.audio && typeof AudioContext !== 'undefined') {
@@ -342,8 +347,8 @@ export class ParkClient {
   }
 
   private rulesFor(s: Sport): string[] {
-    if (s === 'football') return ['Coin toss starts the game. Four downs to gain 10 yards. Space throws; Q quick pass. Z tackles on defense or dives with the ball. X blocks a pass (avoid contact with the receiver: pass interference). V attempts a field goal; B punts. Touchdowns are 6, field goals 3, safeties 2; touchdowns lead to a 2-point try. First to 21 or most points at 6:00.'];
-    if (s === 'baseball') return ['Fielding team: pitcher throws from the mound (Space); fielders tag runners or force them out. Batter: Space for a standard swing, Z to pull, X for opposite field. Shorter hits reward precise timing with more power. Three innings, three outs each half.'];
+    if (s === 'football') return ['R assigns positions. The Center moves to the ball: Q quick snap or hold Space to choose snap distance. The QB receives the snap; Space throws and Q quick-passes. Z tackles on defense or dives with the ball. X blocks; V field goal; B punt. Four downs to gain 10 yards.'];
+    if (s === 'baseball') return ['R assigns positions and batting order. Pitcher throws from the mound (Space); fielders chase the ball, cover bases, and tag runners. Batter: Space to swing, Z to pull, X for opposite field. Three innings, three outs each half.'];
     return ['Dribble to move; Space for a set shot, Z for a jump shot, Q to pass. X or Z near a shooter to contest/block. Inside the arc 2 points, outside 3. First to 11, or most points at 5:00.'];
   }
 
@@ -385,7 +390,24 @@ export class ParkClient {
       ],
     });
   }
+  private openRoles(s:Sport):void{
+    this.roleSport=s;this.roleTarget=0;const mine=this.myTeam(s);const roster=(this.snap?.roster?.[s]??[]) as Array<[number,Team]>;const names=this.names();
+    const buttons=roster.filter(([pid,t])=>pid<0||t===mine).map(([pid])=>({id:`player:${pid}`,label:`${names.get(pid)??'Player'} · ${this.snap?.roles?.[s]?.find?.((x:any)=>x[0]===pid)?.[1]??'Unassigned'}`}));
+    this.ctx.panel({id:'pk:roles',title:`${SPORT_NAME[s]} · Assign roles`,lines:['Choose a teammate or computer player. Then choose their position.','Baseball also lets you set each team’s batting order.'],buttons:[...buttons,{id:'close',label:'Done'}]});
+  }
+  private chooseRoleTarget(pid:number):void{
+    const s=this.roleSport;if(!s)return;this.roleTarget=pid;const name=this.names().get(pid)??'Player';
+    const roles:Record<Sport,string[]>={football:['QB','C','WR-L','WR-R','RB','LB','CB','S'],baseball:['P','C','1B','2B','SS','3B','LF','CF','RF','bat1','bat2','bat3','bat4','bat5','bat6','bat7','bat8','bat9'],basket:['PG','SG','SF','PF','C']};
+    this.ctx.panel({id:'pk:roles',title:`Assign ${name}`,lines:[s==='baseball'?'Choose a fielding position or batting-order slot.':'Choose this player’s position.'],buttons:[...roles[s].map(role=>({id:`role:${role}`,label:role.startsWith('bat')?`Batting order ${role.slice(3)}`:({QB:'Quarterback',C:s==='football'?'Center / snapper':s==='baseball'?'Catcher':'Center','WR-L':'Left receiver','WR-R':'Right receiver',RB:'Running back',LB:'Linebacker',CB:'Cornerback',S:'Safety',P:'Pitcher','1B':'First base','2B':'Second base',SS:'Shortstop','3B':'Third base',LF:'Left field',CF:'Center field',RF:'Right field',PG:'Point guard',SG:'Shooting guard',SF:'Small forward',PF:'Power forward'} as Record<string,string>)[role]??role})),{id:'back',label:'Back to players'},{id:'close',label:'Done'}]});
+  }
   onPanel(kind: string, id: string): void {
+    if(kind==='pk:roles'){
+      if(id==='close'){this.roleSport=null;this.roleTarget=0;this.ctx.closePanel();return;}
+      if(id==='back'){if(this.roleSport)this.openRoles(this.roleSport);return;}
+      if(id.startsWith('player:')){this.chooseRoleTarget(Number(id.slice(7)));return;}
+      if(id.startsWith('role:')&&this.roleSport&&this.roleTarget){this.ctx.net.sendPark({a:'role',sport:this.roleSport,player:this.roleTarget,role:id.slice(5)});this.openRoles(this.roleSport);return;}
+      return;
+    }
     if (kind === 'pk:sam') {
       if (id === 'yes' || id === 'stop' || id === 'no') this.ctx.net.sendPark({ a: 'sam', choice: id });
       this.ctx.closePanel(); return;
@@ -418,7 +440,7 @@ export class ParkClient {
     else wk.moving = false;
     if (this.charge) {
       this.charge.t += dt;
-      if (this.balls[this.charge.held].h !== this.me) this.charge = null;
+      if (this.charge.action !== 'snap' && this.balls[this.charge.held].h !== this.me) this.charge = null;
       else if (this.charge.t > CHARGE_TIME * 1.6) this.charge.t = CHARGE_TIME * 1.6;
     }
     // anything the server is not holding flies on its own between snapshots
@@ -451,8 +473,9 @@ export class ParkClient {
     const h = this.holding();
     const b = this.benchNear();
     if (this.seatAt) this.prompt = 'F · stand up  ·  move to get up';
-    else if (this.charge) this.prompt = 'Release SPACE to throw';
+    else if (this.charge) this.prompt = this.charge.action==='snap'?'Release SPACE to snap the ball':'Release SPACE to throw';
     else if (h) this.prompt = h.k === 'basket' ? 'Hold SPACE to shoot (release mid-bar) · Q pass' : h.k === 'baseball' ? 'Hold SPACE to throw / pitch · Q quick throw' : 'Hold SPACE to throw · Q quick pass';
+    else if(this.mySport()==='football'&&this.snap?.football?.st==='play'&&!this.snap.football.live&&!this.snap.football.kickoff&&this.snap.football.snapper===this.me)this.prompt='You are the snapper · Q quick snap · hold SPACE for a longer snap · R assign roles';
     else if (k) this.prompt = `E · ${SPORT_NAME[k]} scoreboard (join a team)`;
     else if (this.samNear()) this.prompt = 'E · Talk to Sam · Play catch';
     else if (b) this.prompt = 'F · sit on the bench';
@@ -465,6 +488,7 @@ export class ParkClient {
     if (s && s.at !== this.lastSnapAt) {
       this.lastSnapAt = s.at;
       this.snap = s;
+      const f=s.football; if(f?.st==='play'&&!f.live&&!f.kickoff&&f.snapper===this.me&&f.los){const key=`${f.down}:${f.los.x}:${f.los.y}:${f.try}`;if(key!==this.snapPositionKey){const dir=f.poss==='A'?1:-1;this.ctx.walker.x=f.los.x-dir*.55;this.ctx.walker.y=f.los.y;this.ctx.walker.yaw=dir>0?0:Math.PI;this.snapPositionKey=key;}}else this.snapPositionKey='';
       this.srvClock = Number(s.t) || 0;
       const arr = s.balls as number[][];
       BALL_KINDS.forEach((k, i) => {
@@ -520,6 +544,9 @@ export class ParkClient {
     const near = p ? Math.max(0.1, 1 - Math.hypot(p.x - me.x, p.y - me.y) / 40) : 0.6;
     const v = 0.1 * near;
     switch (e.e) {
+      case 'role':
+        if(id===this.me&&Number.isFinite(Number(e.x))&&Number.isFinite(Number(e.y))){this.ctx.walker.x=Number(e.x);this.ctx.walker.y=Number(e.y);if(Number.isFinite(Number(e.yaw)))this.ctx.walker.yaw=Number(e.yaw);this.snapPositionKey='';this.ctx.toast(`Position assigned: ${String(e.role??'')}`,2200);}
+        break;
       case 'say':
         if (e.text) {
           this.ctx.toast(String(e.text), 3200);
