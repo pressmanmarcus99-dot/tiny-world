@@ -251,6 +251,18 @@ export class ParkSim {
   private ballOf(s: Sport): Ball {
     return this.balls[s];
   }
+  private prepareSnap(): void {
+    const f = this.fb;
+    const offense = [...this.roster.football].filter(([, team]) => team === f.poss).map(([id]) => id);
+    f.snapper = offense.find((id) => this.roles.football.get(id) === 'Center') ?? offense[0] ?? 0;
+    this.put(this.balls.football, f.los.x, f.los.y);
+    const center = this.person(f.snapper);
+    if (center) {
+      center.x = f.los.x - (f.poss === 'A' ? 0.65 : -0.65);
+      center.y = f.los.y;
+      center.yaw = f.poss === 'A' ? 0 : Math.PI;
+    }
+  }
   private resetGame(s: Sport): void {
     if (s === 'football') this.fb = this.newFootball();
     else if (s === 'baseball') this.bb = this.newBaseball();
@@ -649,13 +661,13 @@ export class ParkSim {
         f.kickoff=false; f.air=false;
         const touchback=(f.poss==='A' && ball.x<FOOT.goalBlue)||(f.poss==='B' && ball.x>FOOT.goalRed);
         const x=touchback?(f.poss==='A'?FOOT.x0+10:FOOT.x1-10):Math.max(FOOT.x0+1,Math.min(FOOT.x1-1,ball.x));
-        f.los={x,y:FOOT_MID.y}; f.fd=x+(f.poss==='A'?12:-12); this.put(ball,x,FOOT_MID.y);
+        f.los={x,y:FOOT_MID.y}; f.fd=x+(f.poss==='A'?12:-12); this.prepareSnap();
         this.say(touchback?`Touchback. ${TEAM_NAME[f.poss]} start at the 20-yard line.`:`Kickoff returned. ${TEAM_NAME[f.poss]} start at the ${Math.round(Math.abs(x-(f.poss==='A'?FOOT.goalBlue:FOOT.goalRed)))}-yard line.`, 'football');
       } else if (f.punt) {
         f.punt = false; f.poss = other(f.poss); f.down = 1;
         const touchback = (f.poss === 'A' && ball.x < FOOT.goalBlue) || (f.poss === 'B' && ball.x > FOOT.goalRed);
         const x = touchback ? (f.poss === 'A' ? FOOT.x0 + 10 : FOOT.x1 - 10) : Math.max(FOOT.x0 + 1, Math.min(FOOT.x1 - 1, ball.x));
-        f.los = { x, y: FOOT_MID.y }; f.fd = x + (f.poss === 'A' ? 12 : -12); this.put(ball, x, FOOT_MID.y);
+        f.los = { x, y: FOOT_MID.y }; f.fd = x + (f.poss === 'A' ? 12 : -12); this.prepareSnap();
         this.say(touchback ? `Touchback. ${TEAM_NAME[f.poss]} ball at the 20.` : `Punt downed. ${TEAM_NAME[f.poss]} take over at the spot.`, 'football');
       } else { this.say('Incomplete pass.', 'football'); this.endDown(ball, { id: 0, name: '', x: f.los.x, y: f.los.y }, null); }
     }
@@ -707,7 +719,7 @@ export class ParkSim {
   }
   private endDown(ball: Ball, at: { id: number; name: string; x: number; y: number }, why: string | null): void {
     const f = this.fb;
-    if (f.try) { const scoring=f.poss; f.try=false; f.poss=other(scoring); f.down=1; f.live=false; f.air=false; f.los={...FOOT_MID}; f.fd=FOOT_MID.x+(f.poss==='A'?12:-12); this.put(ball,FOOT_MID.x,FOOT_MID.y); this.say('Conversion stopped. The other team takes over at midfield.','football'); return; }
+    if (f.try) { const scoring=f.poss; f.try=false; f.poss=other(scoring); f.down=1; f.live=false; f.air=false; f.los={...FOOT_MID}; f.fd=FOOT_MID.x+(f.poss==='A'?12:-12); this.prepareSnap(); this.say('Conversion stopped. The other team takes over at midfield.','football'); return; }
     const dir = f.poss === 'A' ? 1 : -1;
     const x = Math.max(FOOT.x0 + 0.5, Math.min(FOOT.x1 - 0.5, at.x));
     const y = Math.max(FOOT.y0 + 0.5, Math.min(FOOT.y1 - 0.5, at.y));
@@ -728,8 +740,7 @@ export class ParkSim {
     }
     f.los = { x, y };
     this.put(ball, x, y);
-    const offense = [...this.roster.football].filter(([, team]) => team === f.poss).map(([pid]) => pid);
-    f.snapper = offense.find((pid) => this.roles.football.get(pid) === 'Center') ?? offense[0] ?? 0;
+    this.prepareSnap();
     this.say(`${text} ${TEAM_NAME[f.poss]} ball, down ${f.down}.`.trim(), 'football');
     this.event('down', at.id);
   }
