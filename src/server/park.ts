@@ -217,8 +217,8 @@ export class ParkSim {
       case 'role':
         if (sport && this.roster[sport].has(id) && typeof m.role === 'string') {
           const allowed: Record<Sport, string[]> = {
-            football: ['QB','Center','RB','WR','LB','DB'],
-            baseball: ['Pitcher','Catcher','First Base','Second Base','Shortstop','Outfield'],
+            football: ['QB','Center','WR','QB','Center','DB'],
+            baseball: ['Batter','Pitcher','Infielder','Batter','Pitcher','Outfielder'],
             basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center'],
           };
           if (allowed[sport].includes(m.role)) { this.roles[sport].set(id, m.role); this.say(`${this.person(id)?.name ?? 'Player'} assigned to ${m.role}.`, sport); }
@@ -271,7 +271,7 @@ export class ParkSim {
         const team: Team = i < 3 ? 'A' : 'B';
         const bot: Bot = { id, name: names[i], x: s === 'football' ? FOOT_MID.x + (team === 'A' ? -7 : 7) : s === 'baseball' ? BASES[i % 3].x : COURT_C.x, y: s === 'football' ? FOOT_MID.y + (i%3-1)*4 : s === 'baseball' ? BASES[i%3].y : COURT_C.y + (i%3-1)*3, yaw: team === 'A' ? 0 : Math.PI, home: { x: 0, y: 0 }, wait: 0, aim: 0 };
         bot.home = { x: bot.x, y: bot.y }; this.sportBots.push(bot); this.roster[s].set(id, team);
-        const defaults: Record<Sport, string[]> = { football: ['QB','Center','RB','WR','LB','DB'], baseball: ['Pitcher','Catcher','First Base','Second Base','Shortstop','Outfield'], basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center','Point Guard'] };
+        const defaults: Record<Sport, string[]> = { football: ['QB','Center','WR','QB','Center','DB'], baseball: ['Batter','Pitcher','Infielder','Batter','Pitcher','Outfielder'], basket: ['Point Guard','Center','Shooting Guard','Point Guard','Center','Small Forward'] };
         this.roles[s].set(id, defaults[s][i]);
       }
     }
@@ -332,9 +332,10 @@ export class ParkSim {
       const teammates = [...this.roster.football].filter(([pid, team]) => team === this.fb.poss && pid !== id).map(([pid]) => this.person(pid)).filter((v): v is ParkPerson => !!v);
       const qb = teammates.find(v => this.roles.football.get(v.id) === 'QB') ?? teammates.sort((a,b) => (this.fb.poss === 'A' ? b.x-a.x : a.x-b.x))[0];
       const target = qb ? { x: qb.x, y: qb.y, z: 1.05 } : { x: p.x - (this.fb.poss === 'A' ? 1 : -1) * 2.5, y: p.y, z: 1.05 };
-      const v = launch(hand, target, 0.32);
+      const distance = Math.hypot(target.x - hand.x, target.y - hand.y);
+      const v = launch(hand, target, Math.max(0.18, Math.min(0.7, distance / (8 + 12 * power))));
       b.h = 0; b.x = hand.x; b.y = hand.y; b.z = hand.z; b.by = id; b.at = this.clock; b.vx = v.vx; b.vy = v.vy; b.vz = v.vz; b.bounces = 0;
-      this.fb.live = true; this.fb.air = true;
+      this.fb.live = true; this.fb.air = true; this.fb.snapper = 0;
       this.event('snap', id, { sport: 'football', to: qb?.id ?? 0 });
       this.say(`${p.name} snaps the ball!`, 'football');
       return;
@@ -570,7 +571,7 @@ export class ParkSim {
     const t = this.team(id, s);
     if (t === null) return false; // spectators keep out of a game
     if (b.k === 'football') {
-      if (!this.fb.live && !this.fb.air) return t === this.fb.poss && this.fb.cool <= 0;
+      if (!this.fb.live && !this.fb.air) return t === this.fb.poss && id === this.fb.snapper && this.fb.cool <= 0;
       return true;
     }
     if (b.k === 'basket') return !(this.bk.restrict && t !== this.bk.restrict);
@@ -727,20 +728,23 @@ export class ParkSim {
     }
     f.los = { x, y };
     this.put(ball, x, y);
+    const offense = [...this.roster.football].filter(([, team]) => team === f.poss).map(([pid]) => pid);
+    f.snapper = offense.find((pid) => this.roles.football.get(pid) === 'Center') ?? offense[0] ?? 0;
     this.say(`${text} ${TEAM_NAME[f.poss]} ball, down ${f.down}.`.trim(), 'football');
     this.event('down', at.id);
   }
 
   // ------------------------------------------------------------------ baseball
   private idsOf(t: Team): number[] {
-    // Map insertion order is the declared batting order; never sort negative bot IDs ahead of human players.
-    return [...this.roster.baseball].filter(([, x]) => x === t).map(([id]) => id);
+    const rank: Record<string, number> = { Batter: 0, Catcher: 1, Infielder: 2, Outfielder: 3, Pitcher: 4 };
+    return [...this.roster.baseball].filter(([, x]) => x === t).map(([id], index) => ({ id, index, rank: rank[this.roles.baseball.get(id) ?? ''] ?? 2 }))
+      .sort((a, b) => a.rank - b.rank || a.index - b.index).map((v) => v.id);
   }
   private bbRoles(): void {
     const bb = this.bb;
     const batTeam: Team = bb.top ? 'A' : 'B';
     const fld = this.idsOf(other(batTeam));
-    if (!fld.includes(bb.pitcher)) bb.pitcher = fld.find(id => this.roles.baseball.get(id) === 'Pitcher') ?? fld[0] ?? 0;
+    if (!fld.includes(bb.pitcher) || this.roles.baseball.get(bb.pitcher) !== 'Pitcher') bb.pitcher = fld.find(id => this.roles.baseball.get(id) === 'Pitcher') ?? fld[0] ?? 0;
     const bat = this.idsOf(batTeam);
     if (bb.batter && !bat.includes(bb.batter) && !bb.runners.some((r) => r.id === bb.batter)) bb.batter = 0;
     if (!bb.batter && bb.phase === 'wait' && bat.length) this.bbNextBatter();
@@ -757,7 +761,7 @@ export class ParkSim {
     bb.phase = 'wait';
     bb.flight = 'none';
     const fld = this.idsOf(other(t));
-    if (!fld.includes(bb.pitcher)) bb.pitcher = fld.find(id => this.roles.baseball.get(id) === 'Pitcher') ?? fld[0] ?? 0;
+    if (!fld.includes(bb.pitcher) || this.roles.baseball.get(bb.pitcher) !== 'Pitcher') bb.pitcher = fld.find(id => this.roles.baseball.get(id) === 'Pitcher') ?? fld[0] ?? 0;
     this.put(this.balls.baseball, MOUND.x, MOUND.y);
     const b = this.person(bb.batter);
     if (b) this.say(`${TEAM_NAME[t]} up: ${b.name} at bat. Pitcher: stand on the mound and throw. Batter: stand at the plate and swing (Space).`, 'baseball');
