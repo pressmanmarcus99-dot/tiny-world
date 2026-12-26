@@ -375,10 +375,11 @@ export class ParkClient {
       return `${TEAM_NAME[t]} team: ${ns.length ? ns.join(', ') : 'nobody yet'}`;
     };
     const lines = [this.scoreText(s), list('A'), list('B'), ...(this.msgs[s] || g.msg ? [String(g.msg || this.msgs[s])] : []), ...this.rulesFor(s)];
-    if (s === 'baseball' && g.st === 'play') {
-      lines.splice(3, 0, `At bat: ${names.get(g.batter) ?? '-'}  ·  Pitching: ${names.get(g.pitcher) ?? '-'}`);
-      const order = (g.battingOrder?.[g.top ? 'A' : 'B'] ?? []) as number[];
-      lines.splice(4, 0, `Batting order: ${order.map((pid: number, i: number) => `${i + 1}. ${names.get(pid) ?? 'Player'}`).join('  ·  ') || 'Waiting for lineup'}`);
+    if (s === 'baseball') {
+      const lineup = (team: Team) => (g.battingOrder?.[team] ?? roster.filter((r) => r[1] === team).map((r) => r[0])) as number[];
+      const display = (team: Team) => lineup(team).map((pid, i) => `${i + 1}. ${names.get(pid) ?? 'Player'}`).join(' · ') || 'Waiting for lineup';
+      lines.splice(3, 0, `Red batting order: ${display('A')}`, `Blue batting order: ${display('B')}`);
+      if (g.st === 'play') lines.splice(3, 0, `At bat: ${names.get(g.batter) ?? '-'}  ·  Pitching: ${names.get(g.pitcher) ?? '-'}`);
     }
     const both = roster.some((r) => r[1] === 'A') && roster.some((r) => r[1] === 'B');
     const lobby = g.st !== 'play';
@@ -402,7 +403,7 @@ export class ParkClient {
     this.roleSport = sport;
     const choices: Record<Sport, string[]> = {
       football: ['QB','Center','RB','WR','LB','DB'],
-      baseball: ['Batter','Pitcher','Catcher','Infielder','Outfielder'],
+      baseball: ['Batter','Pitcher','Catcher','First Base','Second Base','Shortstop','Outfield'],
       basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center'],
     };
     const current = new Map<number,string>((this.snap?.roles?.[sport] ?? []) as Array<[number,string]>);
