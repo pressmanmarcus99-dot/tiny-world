@@ -5,7 +5,7 @@
   "type": "module",
   "description": "3D racing game with REALISTIC and CRAZY modes (Milestone 1 prototype)",
   "scripts": {
-    "start": "node scripts/dev.mjs",
+    "start": "node scripts/dev.mjs --dist",
     "dev": "node scripts/dev.mjs",
     "build": "tsc --noEmit && node scripts/build.mjs",
     "preview": "node scripts/dev.mjs --dist",
