@@ -65,6 +65,43 @@ export interface Property {
   tank?: Fish[];
 }
 
+const newTok = (): string => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+export interface Keepsake {
+  name: string;
+  shop: string;
+  from: string;
+  t: number;
+  note?: string;
+}
+export type Outgoing =
+  | { tok: string; kind: 'item'; to: string; note?: string; item: BagItem }
+  | { tok: string; kind: 'cash'; to: string; note?: string; amt: number };
+export const MAX_KEEPS = 200;
+export const MAX_TRANSFER = 1_000_000;
+function cleanKeeps(v: unknown): Keepsake[] {
+  if (!Array.isArray(v)) return [];
+  const out: Keepsake[] = [];
+  for (const k of v.slice(-MAX_KEEPS)) {
+    if (!k || typeof k.name !== 'string' || typeof k.from !== 'string' || !Number.isFinite(k.t)) continue;
+    out.push({ name: k.name.slice(0, 40), shop: String(k.shop ?? '').slice(0, 24), from: k.from.slice(0, 24), t: Number(k.t), ...(typeof k.note === 'string' && k.note ? { note: k.note.slice(0, 80) } : {}) });
+  }
+  return out;
+}
+function cleanOutbox(v: unknown): Outgoing[] {
+  if (!Array.isArray(v)) return [];
+  const out: Outgoing[] = [];
+  for (const o of v.slice(0, 20)) {
+    if (!o || typeof o.tok !== 'string' || typeof o.to !== 'string') continue;
+    const base = { tok: o.tok.slice(0, 40), to: o.to.slice(0, 24), ...(typeof o.note === 'string' && o.note ? { note: o.note.slice(0, 80) } : {}) };
+    if (o.kind === 'cash' && Number.isInteger(o.amt) && o.amt > 0 && o.amt <= MAX_TRANSFER) out.push({ ...base, kind: 'cash', amt: o.amt });
+    else if (o.kind === 'item') {
+      const bag = cleanBag({ [String(o.item?.key)]: { ...o.item, qty: 1 } });
+      const it = Object.values(bag)[0];
+      if (it) out.push({ ...base, kind: 'item', item: it });
+    }
+  }
+  return out;
+}
 export interface SaveData {
   version: 2;
   money: number;
@@ -110,6 +147,12 @@ export interface SaveData {
   /** Delivery orders paid for and not yet collected (see delivery.ts). */
   /** Goods bought in shops and not used yet. */
   bag: Bag;
+  /** Keepsakes friends gave you: who, when, and their note. Stays when the item is used or sold. */
+  keeps: Keepsake[];
+  /** Gifts and money you sent that the server has not confirmed yet (re-sent after a reconnect with the same token, so never doubled). */
+  outbox: Outgoing[];
+  /** Transfers already credited to you, so a repeat is acknowledged but not paid twice. */
+  cashSeen: string[];
   /** Timed effects from goods: real-time expiry in ms. */
   buffs: Buffs;
   /** Cars you own, and which one you drive. */
@@ -187,6 +230,9 @@ export function newSave(): SaveData {
     look: '',
     reservations: [],
     bag: {},
+    keeps: [],
+    outbox: [],
+    cashSeen: [],
     buffs: {},
     garage: [],
     travel: newTravel(),
@@ -280,6 +326,9 @@ function sane(d: unknown): SaveData | null {
     look: decodeLook((s as { look?: unknown }).look) ? String((s as { look?: unknown }).look) : '',
     reservations: cleanReservations((s as { reservations?: unknown }).reservations),
     bag: cleanBag((s as { bag?: unknown }).bag),
+    keeps: cleanKeeps((s as { keeps?: unknown }).keeps),
+    outbox: cleanOutbox((s as { outbox?: unknown }).outbox),
+    cashSeen: Array.isArray((s as { cashSeen?: unknown }).cashSeen) ? ((s as { cashSeen: unknown[] }).cashSeen.filter((x) => typeof x === 'string').slice(-100) as string[]) : [],
     buffs: cleanBuffs((s as { buffs?: unknown }).buffs, Date.now()),
     travel: cleanTravel((s as { travel?: unknown }).travel),
     garage: cleanGarage((s as { garage?: unknown }).garage),
@@ -994,6 +1043,54 @@ export class Wallet {
     const have = this.data.bag[it.key];
     if (have) have.qty++;
     else this.data.bag[it.key] = { ...it, qty: 1 };
+    this.save();
+  }
+
+  /** Take an item out of the bag and park it in the outbox until the server confirms the gift. Returns the entry to send. */
+  queueGift(key: string, to: string, note: string): Outgoing | null {
+    if (this.data.outbox.length >= 20) return null;
+    const item = takeOne(this.data.bag, key);
+    if (!item) return null;
+    item.qty = 1;
+    const e: Outgoing = { tok: newTok(), kind: 'item', to, item, ...(note ? { note } : {}) };
+    this.data.outbox.push(e);
+    this.save();
+    return e;
+  }
+  /** Take money out of your wallet and park it in the outbox until the server confirms. Null if you cannot afford it. */
+  queueCash(to: string, amt: number, note: string): Outgoing | null {
+    if (!Number.isInteger(amt) || amt < 1 || amt > MAX_TRANSFER || this.data.money < amt || this.data.outbox.length >= 20) return null;
+    this.data.money = Math.round((this.data.money - amt) * 100) / 100;
+    const e: Outgoing = { tok: newTok(), kind: 'cash', to, amt, ...(note ? { note } : {}) };
+    this.data.outbox.push(e);
+    this.save();
+    return e;
+  }
+  /** The server confirmed (refund=false drops the entry) or refused (refund=true gives it back). Returns the entry. */
+  settle(tok: string, refund: boolean): Outgoing | null {
+    const i = this.data.outbox.findIndex((o) => o.tok === tok);
+    if (i < 0) return null;
+    const [e] = this.data.outbox.splice(i, 1);
+    if (refund) {
+      if (e.kind === 'cash') this.data.money = Math.round((this.data.money + e.amt) * 100) / 100;
+      else this.returnToBag(e.item);
+    }
+    this.save();
+    return e;
+  }
+  /** Credit money a friend sent. False if this transfer was already credited. */
+  receiveCash(key: string, amt: number): boolean {
+    if (this.data.cashSeen.includes(key) || !Number.isInteger(amt) || amt < 1 || amt > MAX_TRANSFER) return false;
+    this.data.cashSeen.push(key);
+    if (this.data.cashSeen.length > 100) this.data.cashSeen.shift();
+    this.data.money = Math.round((this.data.money + amt) * 100) / 100;
+    this.save();
+    return true;
+  }
+  /** Remember a keepsake a friend gave you. */
+  addKeepsake(k: Keepsake): void {
+    this.data.keeps.push(k);
+    if (this.data.keeps.length > MAX_KEEPS) this.data.keeps.shift();
     this.save();
   }
 

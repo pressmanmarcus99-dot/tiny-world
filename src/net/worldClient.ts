@@ -260,6 +260,8 @@ export interface GiftRow {
   shop: string;
   item: string;
   sell?: number;
+  note?: string;
+  t: number;
   name: string;
   fill: number;
   mood: number;
@@ -338,8 +340,13 @@ export class WorldClient {
   gifts: GiftRow[] = [];
   onGifts: () => void = () => {};
   onGiftGot: (g: GiftRow) => void = () => {};
-  onGiftOk: (to: string, name: string) => void = () => {};
-  onGiftErr: (error: string) => void = () => {};
+  onGiftOk: (to: string, name: string, tok: string) => void = () => {};
+  onGiftErr: (error: string, tok: string) => void = () => {};
+  /** Money transfers waiting to be credited, and the answers to the ones you sent. */
+  cashWaiting: Array<{ id: number; from: string; amt: number; note?: string; t: number }> = [];
+  onCash: () => void = () => {};
+  onCashOk: (to: string, amt: number, tok: string) => void = () => {};
+  onCashErr: (error: string, tok: string) => void = () => {};
   onMessage: (m: Msg) => void = () => {};
 
   constructor(private readonly trackOf: (id: string) => Track) {}
@@ -670,10 +677,20 @@ export class WorldClient {
         this.onGiftGot(m.gift as GiftRow);
         break;
       case 'giftOk':
-        this.onGiftOk(String(m.to), String(m.name));
+        this.onGiftOk(String(m.to), String(m.name), String(m.tok ?? ''));
         break;
       case 'giftErr':
-        this.onGiftErr(String(m.error));
+        this.onGiftErr(String(m.error), String(m.tok ?? ''));
+        break;
+      case 'cash':
+        this.cashWaiting = (m.cash as WorldClient['cashWaiting']) ?? [];
+        this.onCash();
+        break;
+      case 'cashOk':
+        this.onCashOk(String(m.to), Number(m.amt), String(m.tok ?? ''));
+        break;
+      case 'cashErr':
+        this.onCashErr(String(m.error), String(m.tok ?? ''));
         break;
       case 'smsErr':
         this.onSmsErr(String(m.error));
@@ -864,8 +881,14 @@ export class WorldClient {
   sendText(to: string, body: string): void {
     this.send({ type: 'text', to, body });
   }
-  sendGift(to: string, shop: string, item: string, sell?: number): void {
-    this.send({ type: 'gift', to, shop, item, ...(sell ? { sell } : {}) });
+  sendGift(to: string, shop: string, item: string, sell?: number, tok?: string, note?: string): void {
+    this.send({ type: 'gift', to, shop, item, ...(sell ? { sell } : {}), ...(tok ? { tok } : {}), ...(note ? { note } : {}) });
+  }
+  sendCash(to: string, amt: number, tok: string, note?: string): void {
+    this.send({ type: 'sendCash', to, amt, tok, ...(note ? { note } : {}) });
+  }
+  claimCash(id: number): void {
+    this.send({ type: 'claimCash', id });
   }
   claimGift(id: number): void {
     this.send({ type: 'claimGift', id });

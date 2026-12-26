@@ -8,6 +8,7 @@ import { qualError, shiftMultiplier } from '../jobs/schedule';
 import { hourAt } from '../watch/gameClock';
 import { payMul } from '../watch/geo';
 import { MENUS } from '../watch/scape';
+import { ParkSim } from './park';
 import { RESALE } from '../watch/goods';
 /** Job pay earned so far that an account needs before it may claim shifts in a city of this tier. */
 const TIER_TRACK = [0, 0, 0, 2_000, 10_000, 40_000];
@@ -39,9 +40,21 @@ export interface Gift {
   item: string;
   /** What the recipient can sell it back for (keepsakes). */
   sell?: number;
+  /** A line from the giver, shown with the keepsake. */
+  note?: string;
   t: number;
 }
 export const MAX_GIFTS = 20;
+/** Money from another player, waiting for the recipient's game to credit it. */
+export interface Cash {
+  id: number;
+  from: string;
+  amt: number;
+  note?: string;
+  t: number;
+}
+export const MAX_CASH = 1_000_000;
+export const MAX_CASH_WAITING = 50;
 export interface GiftView extends Gift {
   name: string;
   fill: number;
@@ -103,6 +116,11 @@ export interface Account {
   gifts?: Gift[];
   nextGift?: number;
   lastGift?: number;
+  /** Money waiting to be credited, and the tokens of this person's recent transfers (so a re-sent one is never paid twice). */
+  cash?: Cash[];
+  nextCash?: number;
+  lastCash?: number;
+  seenTok?: string[];
   /** Rent paid to this person's Earth B&B listings that their game has not collected yet. */
   earnings?: number;
   /** Finished shifts per job: how many, the best score and the total paid. The server writes this, never the game. */
@@ -200,6 +218,8 @@ export class Social {
         if (typeof a.cid !== 'string' || typeof a.phone !== 'string') continue;
         a.inbox = Array.isArray(a.inbox) ? a.inbox.slice(-MAX_INBOX) : [];
         a.gifts = (Array.isArray(a.gifts) ? a.gifts : []).filter((g) => g && typeof g.shop === 'string' && typeof g.item === 'string' && this.catalog(g.shop, g.item)).slice(0, MAX_GIFTS);
+        a.cash = (Array.isArray(a.cash) ? a.cash : []).filter((c) => c && Number.isInteger(c.amt) && c.amt > 0 && c.amt <= MAX_CASH && typeof c.from === 'string').slice(0, MAX_CASH_WAITING);
+        a.seenTok = (Array.isArray(a.seenTok) ? a.seenTok : []).filter((t) => typeof t === 'string').slice(-60);
         // Older files had one address and one home per person; everyone now buys their homes, so those start empty.
         const homes: OwnedHome[] = [];
         for (const h of Array.isArray(a.homes) ? a.homes : []) {
@@ -361,6 +381,7 @@ export class Social {
 
   // ---------------------------------------------------------------- places and avatars
   private leavePlace(c: Conn): void {
+    if (c.place === 'park') this.park.leave(c.id);
     if (c.cars?.length) for (const o of this.members(c.place)) if (o.id !== c.id) this.send(o.id, { type: 'parked', id: c.id, cars: [] });
     this.rides.delete(c.id);
     this.dineDrop(c);
@@ -380,6 +401,7 @@ export class Social {
     }
     this.leavePlace(c);
     c.place = place;
+    if (place === 'park') this.park.join(id);
     for (const o of this.members(place)) if (o.id !== c.id && o.cars?.length) this.send(id, { type: 'parked', id: o.id, cars: o.cars });
     this.pushCars(c);
     this.dineAvail(c);
@@ -394,6 +416,20 @@ export class Social {
     const x = n('x'), y = n('y'), z = n('z'), yaw = n('yaw');
     if (x === null || y === null || z === null || yaw === null || Math.abs(x) > 5000 || Math.abs(y) > 5000) return;
     c.pos = { x, y, z, yaw, pose: m.pose === 'sit' || m.pose === 'lie' ? m.pose : 'stand', em: typeof m.em === 'number' && m.em >= 0 && m.em <= 20 ? Math.floor(m.em) : 0, ...(decodeLook(m.lk) ? { lk: m.lk as string } : {}), ...(typeof m.cv === 'string' && /^[a-z]{2,12}:\d{1,9}(:[a-z0-9.]{1,60})?$/.test(m.cv) ? { cv: m.cv } : {}), ...(typeof m.ci === 'string' && /^[\w-]{1,24}$/.test(m.ci) && typeof m.cv === 'string' ? { ci: m.ci, op: m.op === 1 ? 1 : 0 } : {}), ...(typeof m.mu === 'number' && m.mu >= 1 && m.mu <= 12 ? { mu: Math.floor(m.mu) } : {}) };
+  }
+
+  // ---------------------------------------------------------------- the park
+  /** Riverside Park: the shared balls and games. People in it are those whose place is 'park'. */
+  readonly park: ParkSim = new ParkSim(
+    (id, m) => this.send(id, m),
+    (id) => {
+      const c = this.conns.get(id);
+      return c && c.place === 'park' && c.pos ? { id, name: c.name, x: c.pos.x, y: c.pos.y, yaw: c.pos.yaw } : null;
+    },
+    () => this.rng(),
+  );
+  parkMsg(id: number, m: Record<string, unknown>): void {
+    if (this.conns.get(id)?.place === 'park') this.park.msg(id, m);
   }
 
   // ---------------------------------------------------------------- shared cars
@@ -467,6 +503,7 @@ export class Social {
   }
 
   tick(dt: number): void {
+    this.park.tick(dt);
     this.crowdClock += dt;
     this.saveClock += dt;
     if (this.saveClock > 30) {
@@ -1317,18 +1354,74 @@ export class Social {
     const cat = this.catalog(shop, item);
     if (!cat) return void this.send(id, { type: 'giftErr', error: 'That cannot be given.' });
     const target = this.byPhone.get(to);
-    if (!target) return void this.send(id, { type: 'giftErr', error: isBotNumber(to) ? 'That number is not a player.' : 'That number is not in service.' });
-    if (target === c.account) return void this.send(id, { type: 'giftErr', error: 'That is your own number.' });
-    if (this.now() - (c.account.lastGift ?? 0) < 2000) return void this.send(id, { type: 'giftErr', error: 'Slow down: one present every couple of seconds.' });
+    const tok = typeof m.tok === 'string' ? m.tok.slice(0, 40) : '';
+    if (tok && c.account.seenTok?.includes(tok)) return void this.send(id, { type: 'giftOk', to: target?.name ?? to, name: cat.name, tok });
+    if (!target) return void this.send(id, { type: 'giftErr', error: isBotNumber(to) ? 'That number is not a player.' : 'That number is not in service.', tok });
+    if (target === c.account) return void this.send(id, { type: 'giftErr', error: 'That is your own number.', tok });
+    if (this.now() - (c.account.lastGift ?? 0) < 2000) return void this.send(id, { type: 'giftErr', error: 'Slow down: one present every couple of seconds.', tok });
     const list = (target.gifts ??= []);
-    if (list.length >= MAX_GIFTS) return void this.send(id, { type: 'giftErr', error: `${target.name} has too many presents waiting.` });
+    if (list.length >= MAX_GIFTS) return void this.send(id, { type: 'giftErr', error: `${target.name} has too many presents waiting.`, tok });
     c.account.lastGift = this.now();
     const sell = Number.isFinite(m.sell) ? Math.max(0, Math.min(Math.round(cat.price * RESALE), Math.floor(Number(m.sell)))) : 0;
-    const g: Gift = { id: (target.nextGift = (target.nextGift ?? 0) + 1), from: c.account.name, shop, item, t: this.now(), ...(sell ? { sell } : {}) };
+    const note = typeof m.note === 'string' ? m.note.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 80) : '';
+    const g: Gift = { id: (target.nextGift = (target.nextGift ?? 0) + 1), from: c.account.name, shop, item, t: this.now(), ...(sell ? { sell } : {}), ...(note ? { note } : {}) };
     list.push(g);
+    this.remember(c.account, tok);
     this.dirty = true;
-    this.send(id, { type: 'giftOk', to: target.name, name: cat.name });
+    this.send(id, { type: 'giftOk', to: target.name, name: cat.name, tok });
     this.tellGifts(target);
+  }
+
+  private remember(a: Account, tok: string): void {
+    if (!tok) return;
+    (a.seenTok ??= []).push(tok);
+    if (a.seenTok.length > 60) a.seenTok.shift();
+  }
+
+  /** Send money to another player (by phone number). The amount is held for them until their game credits it; a repeated token is never paid twice. */
+  sendCash(id: number, m: Record<string, unknown>): void {
+    const c = this.conns.get(id);
+    const tok = typeof m.tok === 'string' ? m.tok.slice(0, 40) : '';
+    const fail = (error: string): void => this.send(id, { type: 'cashErr', error, tok });
+    if (!c?.account) return fail('Sign in to send money.');
+    const amt = Number(m.amt);
+    if (!Number.isInteger(amt) || amt < 1) return fail('Enter a whole number of dollars.');
+    if (amt > MAX_CASH) return fail(`One transfer can be at most $${MAX_CASH.toLocaleString('en-US')}.`);
+    const to = typeof m.to === 'string' ? m.to.trim() : '';
+    const target = this.byPhone.get(to);
+    if (tok && c.account.seenTok?.includes(tok)) return void this.send(id, { type: 'cashOk', to: target?.name ?? to, amt, tok });
+    if (!target) return fail(isBotNumber(to) ? 'That number is not a player.' : 'That number is not in service.');
+    if (target === c.account) return fail('That is your own number.');
+    if (this.now() - (c.account.lastCash ?? 0) < 1500) return fail('Slow down: one transfer every moment or two.');
+    const list = (target.cash ??= []);
+    if (list.length >= MAX_CASH_WAITING) return fail(`${target.name} has too many transfers waiting.`);
+    c.account.lastCash = this.now();
+    const note = typeof m.note === 'string' ? m.note.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 80) : '';
+    list.push({ id: (target.nextCash = (target.nextCash ?? 0) + 1), from: c.account.name, amt, t: this.now(), ...(note ? { note } : {}) });
+    this.remember(c.account, tok);
+    this.dirty = true;
+    const money = `$${amt.toLocaleString('en-US')}`;
+    this.send(id, { type: 'cashOk', to: target.name, amt, tok });
+    this.deliver(c.account, { from: 'Wallet', to: c.account.phone, body: `You sent ${money} to ${target.name}.`, t: this.now() });
+    this.deliver(target, { from: 'Wallet', to: target.phone, body: `${c.account.name} sent you ${money}.${note ? ` "${note}"` : ''}`, t: this.now() });
+    this.tellCash(target);
+  }
+  private tellCash(a: Account): void {
+    for (const c of this.conns.values()) if (c.account === a) this.send(c.id, { type: 'cash', cash: (a.cash ?? []).map((x) => ({ ...x })) });
+  }
+  cashHello(id: number): void {
+    const a = this.conns.get(id)?.account;
+    if (a?.cash?.length) this.tellCash(a);
+  }
+  /** The recipient's game has credited this transfer: forget it. */
+  claimCash(id: number, m: Record<string, unknown>): void {
+    const a = this.conns.get(id)?.account;
+    if (!a) return;
+    const i = (a.cash ?? []).findIndex((x) => x.id === m.id);
+    if (i < 0) return;
+    a.cash!.splice(i, 1);
+    this.dirty = true;
+    this.tellCash(a);
   }
 
   /** Accept a present: it leaves the waiting list and goes to this connection's bag. */

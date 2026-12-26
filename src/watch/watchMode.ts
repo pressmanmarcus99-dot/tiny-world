@@ -15,7 +15,7 @@ import type { Property } from './save';
 import { onFloor, onPlot, sanitizePlan, spawnPoint, type Plan } from './plan';
 import { GARAGE_NAME, GARAGE_PRICE, PUMP_DISCOUNT, PUMP_LITRES_PER_SECOND, garageDoorMesh, garageSite, setGarageBlocks, slotFor, withPump, type GarageSite } from './garage';
 import { BagApp } from '../ui/bagApp';
-import { BAG_MAX, bagCount, type BagItem } from './bag';
+import { BAG_MAX, bagCount } from './bag';
 import { FX_IDS, FX_INFO, RESALE, buffLeft, isFx } from './goods';
 import { DeliverApp, type DeliverModel } from '../ui/deliverApp';
 import { ARCHES as PLACE_ARCHES, occupancy } from './places';
@@ -432,35 +432,63 @@ export class WatchMode {
       return it ? `You use ${it.name}.  Mood ${it.mood >= 0 ? '+' : ''}${it.mood}${it.fill ? `, fullness +${it.fill}` : ''}${it.energy ? `, energy ${it.energy >= 0 ? '+' : ''}${it.energy}` : ''}.` : 'You cannot use that.';
     };
     this.bagApp.onDrop = (key) => void this.wallet.dropFromBag(key);
-    this.bagApp.onGift = (key, phone) => {
-      const it = this.wallet.data.bag[key];
-      if (!it || !phone) return 'Type their phone number first.';
-      const [shop, item] = key.split(':');
+    this.bagApp.onGift = (key, phone, note) => {
+      if (!this.wallet.data.bag[key] || !phone) return phone ? 'You do not have that any more.' : 'Pick a friend or type a number first.';
       if (this.world.status !== 'online' && this.world.status !== 'local') return 'Gifts need the online world.';
-      const taken = this.wallet.takeFromBag(key);
-      if (!taken) return 'You do not have that any more.';
-      this.giftPending.push(taken);
-      this.world.sendGift(phone, shop, item, taken.sell);
+      const e = this.wallet.queueGift(key, phone, note);
+      if (!e) return 'You cannot send that right now.';
+      this.sendOut(e);
       return 'Sending…';
     };
-    this.world.onGiftOk = (to, name) => {
-      this.giftPending.shift();
-      this.bagApp.note(`${name} is on its way to ${to}.`);
+    this.bagApp.onSendMoney = (phone, amt, note) => {
+      if (this.world.status !== 'online' && this.world.status !== 'local') return 'Money transfers need the online world.';
+      const e = this.wallet.queueCash(phone, amt, note);
+      if (!e) return amt > this.wallet.data.money ? 'You do not have that much money.' : 'You cannot send that right now.';
+      this.sendOut(e);
+      this.syncBag();
+      return 'Sending…';
     };
-    this.world.onGiftErr = (error) => {
-      const back = this.giftPending.shift();
-      if (back) this.wallet.returnToBag(back);
+    this.world.onGiftOk = (to, name, tok) => {
+      const e = this.wallet.settle(tok, false);
+      if (e || !tok) this.bagApp.note(`${name} is on its way to ${to}.`);
+    };
+    this.world.onGiftErr = (error, tok) => {
+      this.wallet.settle(tok, true);
       this.bagApp.note(error);
+      this.syncBag();
     };
-    this.world.onGifts = () => this.bagApp.setGifts(this.world.gifts.map((g) => ({ id: g.id, from: g.from, name: g.name })));
+    this.world.onCashOk = (to, amt, tok) => {
+      if (!this.wallet.settle(tok, false)) return;
+      this.bagApp.note(`You sent $${amt.toLocaleString('en-US')} to ${to}.`);
+      this.ui.toast(`You sent $${amt.toLocaleString('en-US')} to ${to}.`, 3000);
+      this.syncBag();
+    };
+    this.world.onCashErr = (error, tok) => {
+      this.wallet.settle(tok, true);
+      this.bagApp.note(error);
+      this.syncBag();
+    };
+    this.world.onCash = () => {
+      for (const c of this.world.cashWaiting) {
+        if (this.wallet.receiveCash(`${c.id}:${c.t}`, c.amt)) this.ui.toast(`${c.from} sent you $${c.amt.toLocaleString('en-US')}!${c.note ? ` "${c.note}"` : ''}`, 4500);
+        this.world.claimCash(c.id);
+      }
+      this.syncBag();
+    };
+    this.world.onGifts = () => this.bagApp.setGifts(this.world.gifts.map((g) => ({ id: g.id, from: g.from, name: g.name, note: g.note })));
     this.bagApp.onAccept = (id) => {
       if (bagCount(this.wallet.data.bag) >= BAG_MAX) return this.bagApp.note('Your bag is full. Use or drop something first.');
       this.world.claimGift(id);
     };
     this.world.onGiftGot = (g) => {
-      this.wallet.stowShelf(g.shop, { id: g.item, name: g.name, fill: g.fill, mood: g.mood, energy: g.energy, fx: g.fx, sell: g.sell });
+      if (!this.wallet.stowShelf(g.shop, { id: g.item, name: g.name, fill: g.fill, mood: g.mood, energy: g.energy, fx: g.fx, sell: g.sell })) {
+        this.bagApp.note('Your bag is full.');
+        return;
+      }
+      if (!(g.fill > 0 || g.energy > 0 || g.fx)) this.wallet.addKeepsake({ name: g.name, shop: g.shop, from: g.from, t: g.t ?? Date.now(), ...(g.note ? { note: g.note } : {}) });
+      this.bagApp.setKeeps(this.wallet.data.keeps);
       this.bagApp.note(`${g.from} gave you ${g.name}.`);
-      this.ui.toast(`${g.from} gave you ${g.name}! It is in your bag.`, 3500);
+      this.ui.toast(`${g.from} gave you ${g.name}!${g.note ? ` "${g.note}"` : ''} It is in your bag.`, 3500);
     };
     this.bagApp.onSell = (key) => {
       const n = this.wallet.sellFromBag(key);
@@ -1241,8 +1269,14 @@ export class WatchMode {
       }
     }
     this.deliverTimer += dt;
+    // Back online: send again whatever the server never confirmed. Each carries its token, so nothing is paid or given twice.
+    if (this.world.status !== this.outboxStatus) {
+      this.outboxStatus = this.world.status;
+      if (this.world.status === 'online' || this.world.status === 'local') for (const e of [...this.wallet.data.outbox]) this.sendOut(e);
+    }
     if (this.deliverTimer > 0.5 && this.ui.phoneOpen) {
       this.deliverTimer = 0;
+      this.syncBag();
       this.deliver.setModel(this.deliverModel());
       this.bagApp.setRows(Object.values(this.wallet.data.bag).map((i) => ({ key: i.key, name: i.name, qty: i.qty, kind: i.kind, shop: i.shop, sell: i.sell, giftable: !!MENUS[i.key.split(':')[0]]?.items.some((x) => x.id === i.key.split(':')[1]), effect: i.fx && isFx(i.fx) ? FX_INFO[i.fx].blurb : i.kind === 'use' ? `mood ${i.mood >= 0 ? '+' : ''}${i.mood}${i.fill ? `, fullness +${i.fill}` : ''}${i.energy ? `, energy ${i.energy >= 0 ? '+' : ''}${i.energy}` : ''}` : i.sell ? `keepsake, sells back for $${i.sell}` : 'keepsake' })), BAG_MAX);
     }
@@ -2057,7 +2091,17 @@ export class WatchMode {
     this.prompt = sp ? `E · ${sp.kind === 'seat' ? 'sit at' : sp.kind === 'bed' ? 'lie down on' : sp.kind === 'talk' ? 'talk to' : 'use'} ${sp.label}` : '';
   }
 
-  private giftPending: BagItem[] = [];
+  /** Send a parked gift or transfer to the server (again after a reconnect: the token makes that safe). */
+  private sendOut(e: import('./save').Outgoing): void {
+    if (e.kind === 'cash') this.world.sendCash(e.to, e.amt, e.tok, e.note);
+    else this.world.sendGift(e.to, e.item.key.split(':')[0], e.item.key.split(':')[1], e.item.sell, e.tok, e.note);
+  }
+  private outboxStatus = '';
+  private syncBag(): void {
+    this.bagApp.setCash(this.wallet.data.money);
+    this.bagApp.setKeeps(this.wallet.data.keeps);
+    this.bagApp.setFriends(this.world.friends);
+  }
   /** The Harborview motor business or terminal you are walking around inside (a room, not a panel). */
   private bld: string | null = null;
   private shopIn: string | null = null;

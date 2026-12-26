@@ -1,0 +1,799 @@
+// Riverside Park, server side: the balls and the three games. Everyone in the park shares the same four balls (a soft ball for catch, a football,
+// a baseball and a basketball); this module moves them, decides who catches or picks them up, and keeps the rules and the score of football,
+// baseball and basketball. The clients send only what the player did (throw here, swing, join a team); where the ball goes is decided here,
+// so every player sees the same ball and the same score. Positions of the players come from the world's presence (they walk on their own).
+import { BALL_KINDS, BALL_R, BASES, BATTER_BOX, BASKET_TIME, BASKET_WIN, COURT, DIA, FOOT, FOOT_MID, FOOT_TIME, FOOT_WIN, HOOPS, MOUND, PARK, SPAWN, SPORTS, SPORT_NAME, TEAM_NAME, THREE, isFair, launch, newBall, resting, shotTo, stepBall, type Ball, type BallKind, type Sport, type Team } from '../watch/parkGames';
+
+export interface ParkPerson {
+  id: number;
+  name: string;
+  x: number;
+  y: number;
+  yaw: number;
+}
+type Send = (id: number, m: Record<string, unknown>) => void;
+const other = (t: Team): Team => (t === 'A' ? 'B' : 'A');
+const r2 = (n: number): number => Math.round(n * 100) / 100;
+const CATCH_R = 1.25;
+const PICK_R = 1.05;
+
+interface Football {
+  st: 'lobby' | 'play' | 'over';
+  a: number;
+  b: number;
+  poss: Team;
+  down: number;
+  fd: number;
+  los: { x: number; y: number };
+  clock: number;
+  live: boolean;
+  air: boolean;
+  cool: number;
+}
+interface Runner {
+  id: number;
+  last: number; // 0 = not yet at first, 1..3 = the base it holds, 4 = scored
+  forced: boolean;
+}
+interface Baseball {
+  st: 'lobby' | 'play' | 'over';
+  a: number;
+  b: number;
+  inning: number;
+  top: boolean;
+  outs: number;
+  balls: number;
+  strikes: number;
+  phase: 'wait' | 'pitch' | 'live';
+  batter: number;
+  pitcher: number;
+  runners: Runner[];
+  order: Record<Team, number>;
+  swingT: number;
+  swung: boolean;
+  flight: 'none' | 'air';
+  liveT: number;
+}
+interface Basket {
+  st: 'lobby' | 'play' | 'over';
+  a: number;
+  b: number;
+  clock: number;
+  restrict: Team | null;
+  restrictT: number;
+}
+const nearestHoop = (x: number, y: number): Team => (Math.hypot(x - HOOPS.A.x, y - HOOPS.A.y) < Math.hypot(x - HOOPS.B.x, y - HOOPS.B.y) ? 'A' : 'B');
+
+export class ParkSim {
+  readonly balls: Record<BallKind, Ball> = { catch: newBall('catch'), football: newBall('football'), baseball: newBall('baseball'), basket: newBall('basket') };
+  readonly members = new Set<number>();
+  readonly roster: Record<Sport, Map<number, Team>> = { football: new Map(), baseball: new Map(), basket: new Map() };
+  fb: Football = this.newFootball();
+  bb: Baseball = this.newBaseball();
+  bk: Basket = this.newBasket();
+  clock = 0;
+  private snapT = 0;
+  private cd = new Map<string, number>();
+  private idle: Record<BallKind, number> = { catch: 0, football: 0, baseball: 0, basket: 0 };
+  private msgs: Record<Sport, string> = { football: '', baseball: '', basket: '' };
+  private shots = new Map<number, number>();
+  private freeSwing: { id: number; t: number } | null = null;
+
+  constructor(
+    private readonly send: Send,
+    private readonly who: (id: number) => ParkPerson | null,
+    private readonly rng: () => number = Math.random,
+  ) {}
+
+  private newFootball(): Football {
+    return { st: 'lobby', a: 0, b: 0, poss: 'A', down: 1, fd: FOOT_MID.x + 12, los: { ...FOOT_MID }, clock: FOOT_TIME, live: false, air: false, cool: 0 };
+  }
+  private newBaseball(): Baseball {
+    return { st: 'lobby', a: 0, b: 0, inning: 1, top: true, outs: 0, balls: 0, strikes: 0, phase: 'wait', batter: 0, pitcher: 0, runners: [], order: { A: 0, B: 0 }, swingT: 0, swung: false, flight: 'none', liveT: 0 };
+  }
+  private newBasket(): Basket {
+    return { st: 'lobby', a: 0, b: 0, clock: BASKET_TIME, restrict: null, restrictT: 0 };
+  }
+
+  // ------------------------------------------------------------------ people
+  join(id: number): void {
+    this.members.add(id);
+    this.snapshot(id);
+  }
+  leave(id: number): void {
+    this.members.delete(id);
+    for (const b of Object.values(this.balls)) if (b.h === id) this.release(b);
+    for (const s of SPORTS) if (this.roster[s].delete(id)) this.rosterChanged(s);
+    if (!this.members.size) for (const k of BALL_KINDS) this.put(this.balls[k], SPAWN[k].x, SPAWN[k].y);
+  }
+  private say(text: string, sport?: Sport): void {
+    if (sport) this.msgs[sport] = text;
+    for (const id of this.members) this.send(id, { type: 'pkEv', e: 'say', text, ...(sport ? { sport } : {}) });
+  }
+  private event(e: string, id: number, extra: Record<string, unknown> = {}): void {
+    for (const m of this.members) this.send(m, { type: 'pkEv', e, id, ...extra });
+  }
+  private team(id: number, sport: Sport): Team | null {
+    return this.roster[sport].get(id) ?? null;
+  }
+  private sportOf(b: Ball): Sport | null {
+    return b.k === 'catch' ? null : b.k === 'basket' ? 'basket' : b.k;
+  }
+  private teamOf(id: number, b: Ball): Team | null {
+    const s = this.sportOf(b);
+    return s ? this.team(id, s) : null;
+  }
+  private inPlay(s: Sport): boolean {
+    return this.stage(s) === 'play';
+  }
+  private heldBy(id: number): Ball | null {
+    for (const b of Object.values(this.balls)) if (b.h === id) return b;
+    return null;
+  }
+  private release(b: Ball): void {
+    const p = this.who(b.h);
+    b.h = 0;
+    if (p) {
+      b.x = p.x + Math.cos(p.yaw) * 0.4;
+      b.y = p.y + Math.sin(p.yaw) * 0.4;
+      b.z = 0.9;
+    }
+    b.vx = b.vy = b.vz = 0;
+  }
+  private put(b: Ball, x: number, y: number): void {
+    b.h = 0;
+    b.x = x;
+    b.y = y;
+    b.z = BALL_R[b.k];
+    b.vx = b.vy = b.vz = 0;
+    b.bounces = 0;
+    b.by = 0;
+  }
+  private take(id: number, b: Ball): void {
+    b.h = id;
+    b.vx = b.vy = b.vz = 0;
+    b.bounces = 0;
+    this.idle[b.k] = 0;
+  }
+
+  // ------------------------------------------------------------------ messages from players
+  msg(id: number, m: Record<string, unknown>): void {
+    if (!this.members.has(id)) return;
+    const p = this.who(id);
+    if (!p) return;
+    const sport = SPORTS.includes(m.sport as Sport) ? (m.sport as Sport) : null;
+    switch (m.a) {
+      case 'team': {
+        if (!sport || (m.team !== 'A' && m.team !== 'B')) return;
+        if (this.stage(sport) === 'play' && !this.roster[sport].has(id)) return void this.send(id, { type: 'pkEv', e: 'say', text: `A ${SPORT_NAME[sport]} game is under way. Wait for it to finish.` });
+        for (const s of SPORTS) if (s !== sport && this.roster[s].delete(id)) this.rosterChanged(s);
+        this.roster[sport].set(id, m.team);
+        this.rosterChanged(sport);
+        break;
+      }
+      case 'leave':
+        if (sport && this.roster[sport].delete(id)) this.rosterChanged(sport);
+        break;
+      case 'start':
+        if (sport) this.start(id, sport);
+        break;
+      case 'reset':
+        if (sport && this.roster[sport].has(id)) this.resetGame(sport);
+        break;
+      case 'act':
+        this.act(id, p, m);
+        break;
+    }
+  }
+  stage(s: Sport): 'lobby' | 'play' | 'over' {
+    return s === 'football' ? this.fb.st : s === 'baseball' ? this.bb.st : this.bk.st;
+  }
+  private rosterChanged(s: Sport): void {
+    const n = (t: Team): number => [...this.roster[s].values()].filter((x) => x === t).length;
+    if (this.stage(s) === 'play' && (n('A') === 0 || n('B') === 0)) {
+      this.say(`${SPORT_NAME[s]}: a team has no players left. Game over.`, s);
+      this.setStage(s, 'over');
+    }
+    if (s === 'baseball' && this.bb.st === 'play') this.bbRoles();
+  }
+  private setStage(s: Sport, st: 'lobby' | 'play' | 'over'): void {
+    if (s === 'football') this.fb.st = st;
+    else if (s === 'baseball') this.bb.st = st;
+    else this.bk.st = st;
+  }
+  private ballOf(s: Sport): Ball {
+    return this.balls[s];
+  }
+  private resetGame(s: Sport): void {
+    if (s === 'football') this.fb = this.newFootball();
+    else if (s === 'baseball') this.bb = this.newBaseball();
+    else this.bk = this.newBasket();
+    const b = this.ballOf(s);
+    this.put(b, SPAWN[b.k].x, SPAWN[b.k].y);
+    this.say(`${SPORT_NAME[s]}: ready for a new game. Pick teams and start.`, s);
+  }
+  private start(id: number, s: Sport): void {
+    if (this.stage(s) === 'play') return;
+    const teams = [...this.roster[s].values()];
+    if (!this.roster[s].has(id)) return void this.send(id, { type: 'pkEv', e: 'say', text: 'Join a team first.' });
+    if (!teams.includes('A') || !teams.includes('B')) return void this.send(id, { type: 'pkEv', e: 'say', text: 'Both teams need at least one player.' });
+    this.resetGame(s);
+    this.setStage(s, 'play');
+    if (s === 'football') {
+      this.put(this.balls.football, this.fb.los.x, this.fb.los.y);
+      this.say('Football: Red has the ball. Pick it up to start. Run it into the far end zone or throw it to a team-mate. 4 downs, tag to stop the runner.', s);
+    } else if (s === 'baseball') {
+      this.bbNextBatter();
+      this.say(`Baseball: ${DIA.innings} innings. Red bats first.`, s);
+    } else {
+      this.put(this.balls.basket, COURT.x0 + (COURT.x1 - COURT.x0) / 2, 32);
+      this.bk.restrict = 'A';
+      this.bk.restrictT = 12;
+      this.say(`Basketball: first to ${BASKET_WIN} or the best score in ${Math.round(BASKET_TIME / 60)} minutes. Red takes the ball.`, s);
+    }
+  }
+
+  // ------------------------------------------------------------------ what a player does
+  private cool(key: string, t: number): boolean {
+    if ((this.cd.get(key) ?? 0) > this.clock) return false;
+    this.cd.set(key, this.clock + t);
+    return true;
+  }
+  private gauss(sd: number): number {
+    return (this.rng() + this.rng() + this.rng() - 1.5) * 1.6 * sd;
+  }
+  private act(id: number, p: ParkPerson, m: Record<string, unknown>): void {
+    const mine = this.heldBy(id);
+    const power = Math.max(0, Math.min(1, Number(m.power) || 0));
+    let tx = Number(m.tx), ty = Number(m.ty);
+    if (!Number.isFinite(tx) || !Number.isFinite(ty)) (tx = p.x + Math.cos(p.yaw) * (6 + 28 * power)), (ty = p.y + Math.sin(p.yaw) * (6 + 28 * power));
+    const d0 = Math.hypot(tx - p.x, ty - p.y);
+    if (d0 > 48) (tx = p.x + ((tx - p.x) / d0) * 48), (ty = p.y + ((ty - p.y) / d0) * 48);
+    tx = Math.max(PARK.x0 + 1, Math.min(PARK.x1 - 1, tx));
+    ty = Math.max(PARK.y0 + 1, Math.min(PARK.y1 - 1, ty));
+    if (!mine) {
+      if (m.mode === 'swing') return void this.swing(id, p);
+      return void this.steal(id, p);
+    }
+    if (!this.cool(`t${id}`, 0.35)) return;
+    const b = mine;
+    const hand = { x: p.x + Math.cos(p.yaw) * 0.35, y: p.y + Math.sin(p.yaw) * 0.35, z: 1.45 };
+    const dist = Math.hypot(tx - hand.x, ty - hand.y);
+    if (b.k === 'baseball' && this.bb.st === 'play' && this.bb.phase === 'wait' && this.bb.pitcher === id && Math.hypot(p.x - MOUND.x, p.y - MOUND.y) < 3.2) return void this.pitch(id, b, hand, power);
+    b.h = 0;
+    b.x = hand.x;
+    b.y = hand.y;
+    b.z = hand.z;
+    b.by = id;
+    b.at = this.clock;
+    b.bounces = 0;
+    if (b.k === 'basket' && m.mode === 'shoot') {
+      const team = this.team(id, 'basket');
+      const hoop = HOOPS[this.bk.st === 'play' && team ? team : nearestHoop(p.x, p.y)];
+      const sd = Math.hypot(hoop.x - hand.x, hoop.y - hand.y);
+      const s = shotTo({ x: hand.x, y: hand.y, z: 2.1 }, { x: hoop.x, y: hoop.y });
+      b.z = 2.1;
+      const err = 0.035 + 0.013 * sd + 0.14 * Math.abs(power - 0.55);
+      b.vx = s.vx + this.gauss(err) / s.t;
+      b.vy = s.vy + this.gauss(err) / s.t;
+      b.vz = s.vz;
+      this.shots.set(id, sd);
+      this.event('throw', id, { k: b.k, shot: 1 });
+      return;
+    }
+    const speed = b.k === 'football' ? 17 : b.k === 'baseball' ? 24 : b.k === 'basket' ? 13 : 15;
+    const t = Math.max(0.35, Math.min(2.8, dist / speed));
+    const err = (b.k === 'baseball' ? 0.18 : 0.12) + 0.01 * dist;
+    const v = launch(hand, { x: tx + this.gauss(err), y: ty + this.gauss(err), z: 1.35 }, t);
+    b.vx = v.vx;
+    b.vy = v.vy;
+    b.vz = v.vz;
+    if (b.k === 'football' && this.fb.st === 'play' && this.fb.live) this.fb.air = true;
+    this.event('throw', id, { k: b.k });
+  }
+
+  private steal(id: number, p: ParkPerson): void {
+    if (!this.cool(`s${id}`, 1.1)) return;
+    for (const b of Object.values(this.balls)) {
+      if (!b.h || b.h === id || b.k !== 'basket') continue;
+      const h = this.who(b.h);
+      if (!h || Math.hypot(h.x - p.x, h.y - p.y) > 1.15) continue;
+      if (this.inPlay('basket') && (this.teamOf(id, b) === null || this.teamOf(id, b) === this.teamOf(b.h, b))) continue;
+      if ((this.cd.get(`g${b.h}`) ?? 0) > this.clock) continue;
+      if (this.rng() < 0.6) {
+        this.take(id, b);
+        this.cd.set(`g${id}`, this.clock + 0.9);
+        this.event('steal', id, { from: h.id });
+        this.say(`${p.name} steals the ball from ${h.name}!`, 'basket');
+      } else this.event('miss', id);
+      return;
+    }
+    this.event('miss', id);
+  }
+
+  private pitch(id: number, b: Ball, hand: { x: number; y: number; z: number }, power: number): void {
+    const bb = this.bb;
+    b.h = 0;
+    b.x = hand.x;
+    b.y = hand.y;
+    b.z = 1.5;
+    b.by = id;
+    b.at = this.clock;
+    b.bounces = 0;
+    const aim = { x: DIA.hx + this.gauss(0.5) + (power - 0.5) * 0.3, y: DIA.hy + 0.3, z: 0.85 + this.gauss(0.45) };
+    const v = launch(b, aim, 0.75 + (1 - power) * 0.3);
+    b.vx = v.vx;
+    b.vy = v.vy;
+    b.vz = v.vz;
+    bb.phase = 'pitch';
+    bb.swung = false;
+    this.event('throw', id, { k: 'baseball', pitch: 1 });
+  }
+  private swing(id: number, p: ParkPerson): void {
+    const bb = this.bb;
+    if (bb.st !== 'play') {
+      // free batting: anyone at the plate may swing at a ball that comes by
+      if (Math.hypot(p.x - BATTER_BOX.x, p.y - BATTER_BOX.y) > 2.6 || !this.cool(`w${id}`, 0.7)) return;
+      this.freeSwing = { id, t: 0.55 };
+      this.event('swing', id);
+      return;
+    }
+    if (bb.batter !== id || !this.cool(`w${id}`, 0.6)) return;
+    bb.swingT = 0.55;
+    this.event('swing', id);
+  }
+
+  // ------------------------------------------------------------------ the clock
+  tick(dt: number): void {
+    if (!this.members.size) return;
+    this.clock += dt;
+    const bb = this.bb;
+    if (bb.swingT > 0) bb.swingT -= dt;
+    if (this.freeSwing && (this.freeSwing.t -= dt) <= 0) this.freeSwing = null;
+    if (this.fb.cool > 0) this.fb.cool -= dt;
+    if (this.bk.restrictT > 0 && (this.bk.restrictT -= dt) <= 0) this.bk.restrict = null;
+    for (const b of Object.values(this.balls)) this.stepOne(b, dt);
+    const fs = this.freeSwing;
+    const bl = this.balls.baseball;
+    if (fs && this.bb.st !== 'play' && !bl.h && Math.abs(bl.x - DIA.hx) < 1.2 && Math.abs(bl.y - (DIA.hy + 0.3)) < 1.4 && bl.z > 0.2 && bl.z < 2 && bl.vy < 0) {
+      this.freeSwing = null;
+      this.bat(fs.id, bl);
+      this.event('hit', fs.id, { k: 'baseball' });
+    }
+    if (this.fb.st === 'play') this.footballTick(dt);
+    if (this.bb.st === 'play') this.baseballTick(dt);
+    if (this.bk.st === 'play') {
+      this.bk.clock -= dt;
+      if (this.bk.clock <= 0 || this.bk.a >= BASKET_WIN || this.bk.b >= BASKET_WIN) this.finish('basket', this.bk.a, this.bk.b);
+    }
+    this.snapT += dt;
+    if (this.snapT >= 0.066) {
+      this.snapT = 0;
+      for (const id of this.members) this.snapshot(id);
+    }
+  }
+  private finish(s: Sport, a: number, b: number): void {
+    this.setStage(s, 'over');
+    this.say(`${SPORT_NAME[s]} final: Red ${a}, Blue ${b}. ${a === b ? 'A tie.' : `${a > b ? 'Red' : 'Blue'} wins!`}`, s);
+    this.event('end', 0, { sport: s, a, b });
+  }
+
+  private stepOne(b: Ball, dt: number): void {
+    if (b.h) {
+      const p = this.who(b.h);
+      if (!p || !this.members.has(b.h)) return void this.release(b);
+      b.x = p.x + Math.cos(p.yaw) * 0.45;
+      b.y = p.y + Math.sin(p.yaw) * 0.45;
+      b.z = b.k === 'basket' ? 0.4 + 0.5 * Math.abs(Math.cos(this.clock * 7)) : 1.05;
+      return;
+    }
+    const ev = stepBall(b, dt);
+    if (ev.swish) this.swish(b, ev.swish);
+    if (this.catchChecks(b)) return;
+    if (resting(b)) this.idle[b.k] += dt;
+    else this.idle[b.k] = 0;
+    const s = this.sportOf(b);
+    if (this.idle[b.k] > 120 && !(s && this.inPlay(s))) {
+      this.put(b, SPAWN[b.k].x, SPAWN[b.k].y);
+      this.idle[b.k] = 0;
+    }
+  }
+
+  /** Does anyone catch or pick up this loose ball? Returns true if somebody now holds it. */
+  private catchChecks(b: Ball): boolean {
+    const air = b.z > 0.45;
+    let best: ParkPerson | null = null;
+    let bd = 1e9;
+    for (const id of this.members) {
+      if (this.heldBy(id)) continue;
+      const p = this.who(id);
+      if (!p) continue;
+      const d = Math.hypot(p.x - b.x, p.y - b.y);
+      if (d > (air ? CATCH_R : PICK_R) || d >= bd) continue;
+      if (air && (b.z < 0.25 || b.z > 2.35)) continue;
+      if (b.by === id && this.clock - b.at < 0.55) continue;
+      if (!this.allowed(id, b)) continue;
+      best = p;
+      bd = d;
+    }
+    if (!best) return false;
+    this.take(best.id, b);
+    this.onCatch(best.id, b, air);
+    return true;
+  }
+  /** Who may take this ball right now (the rules of a game that is under way). */
+  private allowed(id: number, b: Ball): boolean {
+    const s = this.sportOf(b);
+    if (!s || !this.inPlay(s)) return true;
+    const t = this.team(id, s);
+    if (t === null) return false; // spectators keep out of a game
+    if (b.k === 'football') {
+      if (!this.fb.live && !this.fb.air) return t === this.fb.poss && this.fb.cool <= 0;
+      return true;
+    }
+    if (b.k === 'basket') return !(this.bk.restrict && t !== this.bk.restrict);
+    // baseball: only the fielding team handles the ball, and only once it is in play (the pitcher takes it at the mound)
+    const fielding = this.bb.top ? 'B' : 'A';
+    if (t !== fielding) return false;
+    if (this.bb.phase === 'pitch') return false;
+    if (this.bb.phase === 'wait') return id === this.bb.pitcher;
+    return true;
+  }
+  private onCatch(id: number, b: Ball, caught: boolean): void {
+    const p = this.who(id)!;
+    this.event(caught ? 'catch' : 'pick', id, { k: b.k });
+    const s = this.sportOf(b);
+    if (!s || !this.inPlay(s)) return;
+    const t = this.team(id, s)!;
+    if (b.k === 'football') {
+      const f = this.fb;
+      f.live = true;
+      f.air = false;
+      if (caught && t !== f.poss) {
+        f.poss = t;
+        f.down = 1;
+        f.los = { x: r2(b.x), y: r2(b.y) };
+        f.fd = b.x + (t === 'A' ? 12 : -12);
+        this.say(`Intercepted by ${p.name}! ${TEAM_NAME[t]} takes over.`, s);
+      }
+    } else if (b.k === 'basket') this.bk.restrict = null;
+    else if (b.k === 'baseball') this.bbCaught(id, b, caught);
+  }
+
+  private swish(b: Ball, hoop: Team): void {
+    const by = b.by;
+    const sd = this.shots.get(by) ?? 5;
+    const who = this.who(by);
+    if (this.bk.st === 'play' && this.team(by, 'basket')) {
+      const pts = sd > THREE ? 3 : 2;
+      if (hoop === 'A') this.bk.a += pts;
+      else this.bk.b += pts;
+      this.say(`${who?.name ?? 'Someone'} scores ${pts} for ${TEAM_NAME[hoop]}! Red ${this.bk.a}, Blue ${this.bk.b}.`, 'basket');
+      this.event('score', by, { sport: 'basket', team: hoop, pts });
+      this.put(b, COURT.x0 + (COURT.x1 - COURT.x0) / 2, 32);
+      this.bk.restrict = other(hoop);
+      this.bk.restrictT = 10;
+    } else {
+      this.event('score', by, { sport: 'basket', casual: 1 });
+      this.say(`${who?.name ?? 'Someone'} sinks it!`);
+    }
+  }
+
+  // ------------------------------------------------------------------ football
+  private footballTick(dt: number): void {
+    const f = this.fb;
+    const ball = this.balls.football;
+    f.clock -= dt;
+    if (f.clock <= 0 || f.a >= FOOT_WIN || f.b >= FOOT_WIN) return void this.finish('football', f.a, f.b);
+    if (ball.h) {
+      const holder = this.who(ball.h);
+      const t = this.team(ball.h, 'football');
+      if (!t || !holder) return;
+      if ((t === 'A' && holder.x > FOOT.goalRed) || (t === 'B' && holder.x < FOOT.goalBlue)) return void this.touchdown(ball.h, t);
+      if (holder.y < FOOT.y0 || holder.y > FOOT.y1 || holder.x < FOOT.x0 || holder.x > FOOT.x1) return void this.endDown(ball, holder, 'steps out of bounds');
+      if (f.live)
+        for (const [id, ot] of this.roster.football) {
+          if (ot === t) continue;
+          const o = this.who(id);
+          if (o && Math.hypot(o.x - holder.x, o.y - holder.y) < 0.95) return void this.endDown(ball, holder, `is tagged by ${o.name}`);
+        }
+    } else if (f.air && (ball.bounces > 0 || resting(ball))) {
+      f.air = false;
+      this.say('Incomplete pass.', 'football');
+      this.endDown(ball, { id: 0, name: '', x: f.los.x, y: f.los.y }, null);
+    }
+  }
+  private touchdown(id: number, t: Team): void {
+    const f = this.fb;
+    const p = this.who(id)!;
+    if (t === 'A') f.a += 6;
+    else f.b += 6;
+    this.say(`TOUCHDOWN! ${p.name} scores for ${TEAM_NAME[t]}. Red ${f.a}, Blue ${f.b}.`, 'football');
+    this.event('score', id, { sport: 'football', team: t, pts: 6 });
+    if (f.a >= FOOT_WIN || f.b >= FOOT_WIN) return;
+    f.poss = other(t);
+    f.down = 1;
+    f.live = false;
+    f.air = false;
+    f.los = { x: f.poss === 'A' ? -46 : -32, y: FOOT_MID.y };
+    f.fd = f.los.x + (f.poss === 'A' ? 12 : -12);
+    this.put(this.balls.football, f.los.x, f.los.y);
+  }
+  private endDown(ball: Ball, at: { id: number; name: string; x: number; y: number }, why: string | null): void {
+    const f = this.fb;
+    const dir = f.poss === 'A' ? 1 : -1;
+    const x = Math.max(FOOT.x0 + 0.5, Math.min(FOOT.x1 - 0.5, at.x));
+    const y = Math.max(FOOT.y0 + 0.5, Math.min(FOOT.y1 - 0.5, at.y));
+    f.live = false;
+    f.air = false;
+    f.cool = 1.5;
+    let text = why && at.name ? `${at.name} ${why}.` : '';
+    if (dir * (x - f.fd) >= 0) {
+      f.down = 1;
+      f.fd = x + dir * 12;
+      text += ' First down!';
+    } else if (++f.down > 4) {
+      f.poss = other(f.poss);
+      f.down = 1;
+      f.fd = x + (f.poss === 'A' ? 12 : -12);
+      text += ' Turnover on downs.';
+    }
+    f.los = { x, y };
+    this.put(ball, x, y);
+    this.say(`${text} ${TEAM_NAME[f.poss]} ball, down ${f.down}.`.trim(), 'football');
+    this.event('down', at.id);
+  }
+
+  // ------------------------------------------------------------------ baseball
+  private idsOf(t: Team): number[] {
+    return [...this.roster.baseball].filter(([, x]) => x === t).map(([id]) => id).sort((a, b) => a - b);
+  }
+  private bbRoles(): void {
+    const bb = this.bb;
+    const batTeam: Team = bb.top ? 'A' : 'B';
+    const fld = this.idsOf(other(batTeam));
+    if (!fld.includes(bb.pitcher)) bb.pitcher = fld[0] ?? 0;
+    const bat = this.idsOf(batTeam);
+    if (bb.batter && !bat.includes(bb.batter) && !bb.runners.some((r) => r.id === bb.batter)) bb.batter = 0;
+    if (!bb.batter && bb.phase === 'wait' && bat.length) this.bbNextBatter();
+  }
+  private bbNextBatter(): void {
+    const bb = this.bb;
+    const t: Team = bb.top ? 'A' : 'B';
+    const bat = this.idsOf(t);
+    const free = bat.filter((id) => !bb.runners.some((r) => r.id === id));
+    const pool = free.length ? free : bat;
+    bb.batter = pool.length ? pool[bb.order[t]++ % pool.length] : 0;
+    bb.balls = 0;
+    bb.strikes = 0;
+    bb.phase = 'wait';
+    bb.flight = 'none';
+    const fld = this.idsOf(other(t));
+    if (!fld.includes(bb.pitcher)) bb.pitcher = fld[0] ?? 0;
+    this.put(this.balls.baseball, MOUND.x, MOUND.y);
+    const b = this.who(bb.batter);
+    if (b) this.say(`${TEAM_NAME[t]} up: ${b.name} at bat. Pitcher: stand on the mound and throw. Batter: stand at the plate and swing (Space).`, 'baseball');
+  }
+  /** Records an out. True if that was the third and the teams changed places. */
+  private bbOut(why: string): boolean {
+    const bb = this.bb;
+    bb.outs++;
+    this.say(`${why} ${bb.outs} out${bb.outs === 1 ? '' : 's'}.`, 'baseball');
+    this.event('out', bb.batter);
+    if (bb.outs >= 3) {
+      this.bbSwitch();
+      return true;
+    }
+    return false;
+  }
+  private bbSwitch(): void {
+    const bb = this.bb;
+    bb.outs = 0;
+    bb.runners = [];
+    if (!bb.top) {
+      if (bb.inning >= DIA.innings && bb.a !== bb.b) return void this.finish('baseball', bb.a, bb.b);
+      bb.inning++;
+    } else if (bb.inning >= DIA.innings && bb.b > bb.a) return void this.finish('baseball', bb.a, bb.b);
+    bb.top = !bb.top;
+    bb.batter = 0;
+    bb.phase = 'wait';
+    this.say(`${bb.top ? 'Top' : 'Bottom'} of inning ${bb.inning}: ${TEAM_NAME[bb.top ? 'A' : 'B']} bats. Red ${bb.a}, Blue ${bb.b}.`, 'baseball');
+    this.bbNextBatter();
+  }
+  private bbScore(n: number): void {
+    const bb = this.bb;
+    if (bb.top) bb.a += n;
+    else bb.b += n;
+    if (n) {
+      this.say(`${n === 1 ? 'A run scores' : `${n} runs score`}! Red ${bb.a}, Blue ${bb.b}.`, 'baseball');
+      this.event('score', bb.batter, { sport: 'baseball', pts: n });
+    }
+    // a walk-off: the home team goes ahead in the last inning
+    if (!bb.top && bb.inning >= DIA.innings && bb.b > bb.a) this.finish('baseball', bb.a, bb.b);
+  }
+  private bbEndPlay(): void {
+    const bb = this.bb;
+    bb.runners = bb.runners.filter((r) => r.last < 4);
+    bb.flight = 'none';
+    bb.phase = 'wait';
+    if (bb.st === 'play') this.bbNextBatter();
+  }
+  private bbCaught(id: number, b: Ball, air: boolean): void {
+    const bb = this.bb;
+    if (bb.phase === 'live' && air && b.bounces === 0 && bb.flight === 'air') {
+      bb.flight = 'none';
+      bb.runners = bb.runners.filter((r) => !(r.id === bb.batter && r.last === 0));
+      this.say(`Caught in the air by ${this.who(id)?.name}! The batter is out.`, 'baseball');
+      this.bbOut('Fly out.');
+      for (const r of bb.runners) r.forced = false;
+    }
+  }
+  private baseballTick(dt: number): void {
+    const bb = this.bb;
+    const ball = this.balls.baseball;
+    if (bb.phase === 'wait' && !bb.batter) this.bbRoles();
+    if (bb.phase === 'pitch' && !ball.h) {
+      const crossed = ball.y <= DIA.hy + 0.3;
+      if (bb.swingT > 0 && Math.abs(ball.x - DIA.hx) < 1.1 && Math.abs(ball.y - (DIA.hy + 0.3)) < 1.3 && ball.z > 0.2 && ball.z < 1.95 && !bb.swung) {
+        bb.swung = true;
+        this.hit(bb.batter, ball);
+      } else if (crossed && !bb.swung) {
+        const strike = Math.abs(ball.x - DIA.hx) <= 0.6 && ball.z >= 0.3 && ball.z <= 1.4;
+        bb.swung = true; // judged once
+        if (strike) bb.strikes++;
+        else bb.balls++;
+        this.say(`${strike ? 'Strike' : 'Ball'} ${strike ? bb.strikes : bb.balls}.  Count ${bb.balls}-${bb.strikes}`, 'baseball');
+        this.event(strike ? 'strike' : 'ball', bb.batter);
+        if (bb.strikes >= 3) {
+          if (!this.bbOut('Strike three!') && bb.st === 'play') this.bbNextBatter();
+        } else if (bb.balls >= 4) this.bbWalk();
+        else {
+          bb.phase = 'wait';
+          this.put(ball, MOUND.x, MOUND.y);
+        }
+      } else if (ball.bounces > 0) {
+        // a pitch in the dirt
+        bb.phase = 'wait';
+        this.put(ball, MOUND.x, MOUND.y);
+      }
+    } else if (bb.phase === 'live') {
+      bb.liveT += dt;
+      this.baseballLive(ball);
+    }
+    // a ball that has gone astray comes back to the mound
+    if (bb.phase === 'wait' && !ball.h && (ball.bounces > 0 || resting(ball)) && Math.hypot(ball.x - MOUND.x, ball.y - MOUND.y) > 4 && this.clock - ball.at > 4) this.put(ball, MOUND.x, MOUND.y);
+  }
+  private bbWalk(): void {
+    const bb = this.bb;
+    this.say('Ball four: a walk.', 'baseball');
+    const at = (n: number): Runner | undefined => bb.runners.find((r) => r.last === n);
+    let scored = 0;
+    if (at(1)) {
+      if (at(2)) {
+        if (at(3)) {
+          at(3)!.last = 4;
+          scored++;
+        }
+        at(2)!.last = 3;
+      }
+      at(1)!.last = 2;
+    }
+    bb.runners.push({ id: bb.batter, last: 1, forced: false });
+    bb.runners = bb.runners.filter((r) => r.last < 4);
+    this.bbScore(scored);
+    if (this.bb.st === 'play') this.bbNextBatter();
+  }
+  /** Send the ball off the bat. Where it goes depends on when and where it met the bat. */
+  private bat(id: number, ball: Ball): void {
+    const dy = ball.y - (DIA.hy + 0.3);
+    const dx = ball.x - DIA.hx;
+    const timing = Math.max(-1, Math.min(1, dy / 0.9));
+    const ang = Math.PI / 2 + timing * 0.75 - dx * 0.25 + this.gauss(0.1);
+    const sp = 16 + 7 * (1 - Math.min(1, Math.abs(dx) / 1.1)) * (1 - Math.abs(timing) * 0.5) + this.rng() * 3;
+    const elev = Math.max(0.05, 0.05 + ((ball.z - 0.3) / 1.4) * 0.85 + this.gauss(0.1));
+    ball.vx = Math.cos(ang) * Math.cos(elev) * sp;
+    ball.vy = Math.sin(ang) * Math.cos(elev) * sp;
+    ball.vz = Math.sin(elev) * sp;
+    ball.by = id;
+    ball.at = this.clock;
+    ball.bounces = 0;
+  }
+  private hit(id: number, ball: Ball): void {
+    const bb = this.bb;
+    this.bat(id, ball);
+    bb.phase = 'live';
+    bb.flight = 'air';
+    bb.liveT = 0;
+    this.event('hit', id, { k: 'baseball' });
+    this.say('CRACK! In play.', 'baseball');
+    const chain = (n: number): boolean => {
+      for (let i = 1; i <= n; i++) if (!bb.runners.some((r) => r.last === i)) return false;
+      return true;
+    };
+    for (const r of bb.runners) r.forced = chain(r.last);
+    bb.runners.push({ id, last: 0, forced: true });
+  }
+  private baseballLive(ball: Ball): void {
+    const bb = this.bb;
+    // the first time the ball touches down: fair, foul or over the fence
+    if (bb.flight === 'air' && !ball.h && ball.bounces > 0) {
+      bb.flight = 'none';
+      if (!isFair(ball.x, ball.y)) {
+        bb.runners = bb.runners.filter((r) => !(r.id === bb.batter && r.last === 0));
+        if (bb.strikes < 2) bb.strikes++;
+        this.say(`Foul ball. Count ${bb.balls}-${bb.strikes}`, 'baseball');
+        this.event('foul', bb.batter);
+        bb.phase = 'wait';
+        bb.runners.forEach((r) => (r.forced = false));
+        this.put(ball, MOUND.x, MOUND.y);
+        return;
+      }
+      if (Math.hypot(ball.x - DIA.hx, ball.y - DIA.hy) > DIA.fence) {
+        const n = bb.runners.length;
+        bb.runners = [];
+        this.say('HOME RUN!', 'baseball');
+        this.event('homerun', bb.batter);
+        this.bbScore(n);
+        this.put(ball, MOUND.x, MOUND.y);
+        if (bb.st === 'play') this.bbNextBatter();
+        return;
+      }
+    }
+    // runners touch bases
+    for (const r of [...bb.runners]) {
+      const p = this.who(r.id);
+      if (!p || r.last >= 4) continue;
+      const next = BASES[r.last];
+      if (Math.hypot(p.x - next.x, p.y - next.y) < 1.4) {
+        r.last++;
+        r.forced = false;
+        if (r.last === 4) {
+          bb.runners = bb.runners.filter((x) => x !== r);
+          this.bbScore(1);
+        } else this.event('base', r.id, { base: r.last });
+      }
+    }
+    // outs: a fielder holding the ball tags a runner that is off its base, or stands on the base a forced runner is heading for
+    if (ball.h && this.team(ball.h, 'baseball') === (bb.top ? 'B' : 'A')) {
+      const f = this.who(ball.h);
+      if (f)
+        for (const r of [...bb.runners]) {
+          const p = this.who(r.id);
+          if (!p) continue;
+          const nextBase = BASES[Math.min(3, r.last)];
+          const onBase = r.last > 0 && r.last < 4 && Math.hypot(p.x - BASES[r.last - 1].x, p.y - BASES[r.last - 1].y) < 1.4;
+          let out = '';
+          if (r.forced && Math.hypot(f.x - nextBase.x, f.y - nextBase.y) < 1.3) out = `${p.name} is forced out.`;
+          else if (!onBase && Math.hypot(f.x - p.x, f.y - p.y) < 1.0) out = `${p.name} is tagged out.`;
+          if (out) {
+            bb.runners = bb.runners.filter((x) => x !== r);
+            this.say(out, 'baseball');
+            this.event('out', r.id);
+            bb.outs++;
+            if (bb.outs >= 3) return void this.bbSwitch();
+          }
+        }
+    }
+    // the play is over when the ball is back with the pitcher and nobody is running, or after a long while
+    const pp = this.who(bb.pitcher);
+    const back = !!pp && ball.h === bb.pitcher && Math.hypot(pp.x - MOUND.x, pp.y - MOUND.y) < 3.2;
+    if ((back && bb.liveT > 2) || bb.liveT > 45) this.bbEndPlay();
+  }
+
+  // ------------------------------------------------------------------ snapshots for the clients
+  snapshot(id: number): void {
+    const n = (v: number): number => Math.round(v * 100) / 100;
+    this.send(id, {
+      type: 'pk',
+      t: n(this.clock),
+      balls: BALL_KINDS.map((k) => {
+        const b = this.balls[k];
+        return [n(b.x), n(b.y), n(b.z), n(b.vx), n(b.vy), n(b.vz), b.h];
+      }),
+      roster: Object.fromEntries(SPORTS.map((s) => [s, [...this.roster[s]]])),
+      football: { st: this.fb.st, a: this.fb.a, b: this.fb.b, poss: this.fb.poss, down: this.fb.down, fd: n(this.fb.fd), clock: Math.max(0, Math.ceil(this.fb.clock)), live: this.fb.live, msg: this.msgs.football },
+      baseball: { st: this.bb.st, a: this.bb.a, b: this.bb.b, inning: this.bb.inning, top: this.bb.top, outs: this.bb.outs, balls: this.bb.balls, strikes: this.bb.strikes, phase: this.bb.phase, batter: this.bb.batter, pitcher: this.bb.pitcher, runners: this.bb.runners.map((r) => [r.id, r.last]), msg: this.msgs.baseball },
+      basket: { st: this.bk.st, a: this.bk.a, b: this.bk.b, clock: Math.max(0, Math.ceil(this.bk.clock)), restrict: this.bk.restrict, msg: this.msgs.basket },
+    });
+  }
+}

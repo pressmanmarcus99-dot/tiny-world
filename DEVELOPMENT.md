@@ -524,3 +524,11 @@ Honest limits: delivery, transit, and the other driving shifts themselves still 
 - Home: the `aquarium` furniture (1,400, holds 8 fish); E at it opens a panel to put fish in / take them out; the fish swim (drawn each frame in lazy loops, scaled by length) inside a translucent water box.
 - Tests: `tests/fish.test.ts` (6), `scripts/e2e-fishing.mjs` (16 checks).
 - Limits: other players do not see your tank or your line; fish do not grow or need feeding; the tank count is 8 per aquarium on the floor you are on.
+
+## v0.42.0 — keepsake and money gifting (checkpoint 61)
+- Gifts (bag → friend) now carry a note, the giver and the time; the recipient's wallet keeps a **keepsake collection** (`Wallet.data.keeps`: name, giver, date, note) that stays when the item is used or sold. Shown in the phone's Bag app.
+- Money: Bag app → "Send money" → friend picker (the friends list, or any number) → amount + note → Review → **Confirm**. `Wallet.queueCash` takes the money into an **outbox** with a token; the server (`Social.sendCash`) holds it for the recipient (persisted), texts both people from "Wallet", and the recipient's game credits it once (`cashSeen` dedupes) and acknowledges (`claimCash`).
+- Safety: whole dollars 1..1,000,000, not to yourself, not to unknown numbers, one transfer per 1.5 s, at most 50 waiting. A repeated token (a reconnect re-send) is confirmed again but never paid/delivered twice (`seenTok`, last 60 per sender). A refusal carries the token so the sender is refunded. The outbox survives a reload and is re-sent after reconnecting. Gifts use the same token scheme.
+- Honest limit: balances live in the player's own save (the game has no server-side wallet), so a hacked client could still invent money; the transfer protocol itself cannot double-pay.
+- Tests: `tests/gifting.test.ts` (5), `scripts/e2e-gifting.mjs` (20 checks, two real browsers; needs node_modules/playwright-core, esbuild, ws).
+- Also in this checkpoint (not yet reachable in-game): `src/watch/parkGames.ts` + `src/server/park.ts` — the shared park geometry, ball physics and the server rules for catch/football/baseball/basketball (`tests/park.test.ts`, 14).

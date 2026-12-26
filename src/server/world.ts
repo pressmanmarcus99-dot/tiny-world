@@ -95,6 +95,7 @@ export class World {
     p.name = who.name;
     this.send(p.id, { type: 'welcome', t: Date.now(), you: p.id, name: p.name, user: who.user, phone: who.phone, address: who.address, homes: who.homes, inbox: who.inbox, channels: this.channelList(), broadcast: this.broadcast });
     this.social.giftsHello(p.id);
+    this.social.cashHello(p.id);
   }
 
   disconnect(id: number): void {
@@ -258,6 +259,15 @@ export class World {
         break;
       case 'gift':
         this.social.gift(id, m);
+        break;
+      case 'pk':
+        this.social.parkMsg(id, m);
+        break;
+      case 'sendCash':
+        this.social.sendCash(id, m);
+        break;
+      case 'claimCash':
+        this.social.claimCash(id, m);
         break;
       case 'claimGift':
         this.social.claimGift(id, m);
