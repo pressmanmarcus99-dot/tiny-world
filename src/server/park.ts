@@ -310,7 +310,10 @@ export class ParkSim {
       yaw = team === 'A' ? 0 : Math.PI;
     }
     if (id < 0) { p.x = x; p.y = y; p.yaw = yaw; }
-    else this.placePlayer(id, x, y, yaw);
+    else {
+      this.placePlayer(id, x, y, yaw);
+      this.event('position', id, { x, y, yaw });
+    }
   }
 
   private positionRoster(sport: Sport): void {
@@ -1131,7 +1134,7 @@ export class ParkSim {
 
   /** Role-aware bots chase live balls, cover positions, pass, tackle, pitch and field. */
   private sportBotsTick(dt: number): void {
-    const move=(b:Bot,x:number,y:number,speed=2.5)=>{const dx=x-b.x,dy=y-b.y,d=Math.hypot(dx,dy);if(d>.14){const k=Math.min(1,speed*dt/d);b.x+=dx*k;b.y+=dy*k;b.yaw=Math.atan2(dy,dx);}};
+    const move=(b:Bot,x:number,y:number,speed=2.5)=>{const dx=x-b.x,dy=y-b.y,d=Math.hypot(dx,dy);if(d>.14){const k=Math.min(1,speed*Math.min(dt,1/20)/d);b.x+=dx*k;b.y+=dy*k;b.yaw=Math.atan2(dy,dx);}};
     const landing=(v:Ball)=>{const disc=v.vz*v.vz+19.6*(v.z-BALL_R[v.k]);const t=Math.max(0,(v.vz+Math.sqrt(Math.max(0,disc)))/9.8);return{x:v.x+v.vx*t*.9,y:v.y+v.vy*t*.9};};
     for(const b of this.sportBots){
       const s=SPORTS.find(x=>this.roster[x].has(b.id));if(!s||this.stage(s)!=='play')continue;
