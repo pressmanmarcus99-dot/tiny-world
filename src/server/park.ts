@@ -199,7 +199,7 @@ export class ParkSim {
         for (const s of SPORTS) if (s !== sport && this.roster[s].delete(id)) this.rosterChanged(s);
         this.roster[sport].set(id, m.team);
         if (!this.roles[sport].has(id)) {
-          const defaultRole: Record<Sport, string> = { football: 'QB', baseball: 'Batter', basket: 'Point Guard' };
+          const defaultRole: Record<Sport, string> = { football: 'QB', baseball: 'First Base', basket: 'Point Guard' };
           this.roles[sport].set(id, defaultRole[sport]);
         }
         this.placeInRole(id, sport);
@@ -424,7 +424,8 @@ export class ParkSim {
         this.event('penalty', id, { sport: 'football', kind: foul.startsWith('False') ? 'falseStart' : 'offside' }); return;
       }
       const teammates = [...this.roster.football].filter(([pid, team]) => team === this.fb.poss && pid !== id).map(([pid]) => this.person(pid)).filter((v): v is ParkPerson => !!v);
-      const qb = teammates.find(v => this.roles.football.get(v.id) === 'QB') ?? teammates.sort((a,b) => (this.fb.poss === 'A' ? b.x-a.x : a.x-b.x))[0];
+      const qbs = teammates.filter(v => this.roles.football.get(v.id) === 'QB').sort((a,b) => Number(b.id >= 0) - Number(a.id >= 0));
+      const qb = qbs[0] ?? teammates.sort((a,b) => (this.fb.poss === 'A' ? b.x-a.x : a.x-b.x))[0];
       const target = qb ? { x: qb.x, y: qb.y, z: 1.05 } : { x: p.x - (this.fb.poss === 'A' ? 1 : -1) * 2.5, y: p.y, z: 1.05 };
       const distance = Math.hypot(target.x - hand.x, target.y - hand.y);
       const v = launch(hand, target, Math.max(0.18, Math.min(0.7, distance / (8 + 12 * power))));
@@ -830,10 +831,9 @@ export class ParkSim {
   }
 
   // ------------------------------------------------------------------ baseball
+  /** Batting order is the order players joined the team, never their fielding position. */
   private idsOf(t: Team): number[] {
-    const rank: Record<string, number> = { Batter: 0, Catcher: 1, 'First Base': 2, 'Second Base': 3, Shortstop: 4, Outfield: 5, Pitcher: 6 };
-    return [...this.roster.baseball].filter(([, x]) => x === t).map(([id], index) => ({ id, index, rank: rank[this.roles.baseball.get(id) ?? ''] ?? 2 }))
-      .sort((a, b) => a.rank - b.rank || a.index - b.index).map((v) => v.id);
+    return [...this.roster.baseball].filter(([, x]) => x === t).map(([id]) => id);
   }
   private bbRoles(): void {
     const bb = this.bb;
