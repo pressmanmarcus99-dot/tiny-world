@@ -573,6 +573,8 @@ export class ParkSim {
   // ------------------------------------------------------------------ the clock
   tick(dt: number): void {
     if (!this.members.size) return;
+    // A delayed server frame must never fast-forward the match or teleport the bots.
+    dt = Math.max(0, Math.min(dt, 0.1));
     this.clock += dt;
     const bb = this.bb;
     if (bb.swingT > 0) bb.swingT -= dt;
