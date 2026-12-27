@@ -36,6 +36,13 @@ export const DOOR_REACH = 2.6;
 export const SIDEWALK = 3.2;
 export const TOWN_BOUNDS = { x0: -370, y0: -235, x1: 370, y1: 500 };
 
+/** Riverside Park stands in the open on the west side, between the roads. The park's own coordinates (parkGames.ts, centred on 0,0, 136 x 100 m) are shifted by this origin in town. */
+export const PARK_ORIGIN = { x: -130, y: 305 };
+export const PARK_HALF = { x: 68, y: 50 };
+export const PARK_RECT = { x0: PARK_ORIGIN.x - PARK_HALF.x, y0: PARK_ORIGIN.y - PARK_HALF.y, x1: PARK_ORIGIN.x + PARK_HALF.x, y1: PARK_ORIGIN.y + PARK_HALF.y };
+/** Is this town position inside the park (grown by `pad` metres)? */
+export const inParkZone = (x: number, y: number, pad = 0): boolean => x > PARK_RECT.x0 - pad && x < PARK_RECT.x1 + pad && y > PARK_RECT.y0 - pad && y < PARK_RECT.y1 + pad;
+
 type P = [number, number];
 export interface Road {
   id: string;
@@ -305,7 +312,6 @@ lay('central', 1, 236, [it('apt1', 'apartments', 'Parkview Apartments', 26, 16, 
 lay('central', -1, 240, [it('apt3', 'apartments', 'Central Court', 26, 16, 18, 0xb8a090, { units: 8 }), it('apt4', 'apartments', 'The Elms', 26, 16, 14, 0xc4b49a, { units: 8 })], 6);
 
 // ---- Stadium Drive: the stadium, the venues, the boxing gym and the sports centre
-lay('stadium', 1, 150, [it('riverpark', 'park', 'RIVERSIDE PARK', 16, 8, 4, 0x3a9a4a)], 6);
 lay('stadium', 1, 200, [it('sportsstore', 'motor', 'Home Run Sports', 20, 13, 5, 0xd8402a, { arch: 'sports' })], 6);
 lay('stadium', 1, 270, [it('stadium', 'stadium', 'GRAND PRIX STADIUM', 60, 34, 16, 0x9aa0aa)], 8);
 lay('stadium', -1, 60, [it('arena', 'arena', 'BOXING GYM', 32, 26, 13, 0x6b4a8a), it('pitch', 'venue', 'SOCCER STADIUM', 28, 28, 12, 0x2f6fb0, { sport: 'soccer' }), it('hoops', 'venue', 'HOOPS ARENA', 24, 22, 11, 0xb4552d, { sport: 'basketball' })], 8);
@@ -323,7 +329,7 @@ lay('link', 1, 62, [it('modshop', 'motor', 'Chrome & Thunder Mod Shop', 18, 13, 
 // the harbour front, at the end of Grand Avenue (see harbor.ts)
 built.push({ id: 'boatshop', kind: 'motor', label: 'Harbor Boats & Marine', ...BOAT_SHOP, h: 5, color: 0x1f6fa0, facing: 's', arch: 'boats', door: doorOf(BOAT_SHOP, 's') });
 built.push({ id: 'tackle', kind: 'motor', label: "Hook & Line Tackle Shop", ...TACKLE_SHOP, h: 4.6, color: 0x3a8a6a, facing: 'n', arch: 'tackle', door: doorOf(TACKLE_SHOP, 'n') });
-taken.push(BOAT_SHOP, TACKLE_SHOP);
+taken.push(BOAT_SHOP, TACKLE_SHOP, PARK_RECT);
 lay('link', -1, 60, [it('bikes', 'motor', 'Two-Wheel Cycles', 16, 12, 4.8, 0xd8601a, { arch: 'bikes' })], 5);
 
 // ---- the way out of town: railway station, ferry terminal and airport terminal
@@ -462,7 +468,7 @@ function mulberry(seed: number): () => number {
 function makeTrees(): Array<{ x: number; y: number }> {
   const rnd = mulberry(11);
   const out: Array<{ x: number; y: number }> = [];
-  const blocks: Rect[] = [...built, ...houseLots].map((q) => ({ x0: q.x0 - 1.5, y0: q.y0 - 1.5, x1: q.x1 + 1.5, y1: q.y1 + 1.5 }));
+  const blocks: Rect[] = [...built, ...houseLots, PARK_RECT].map((q) => ({ x0: q.x0 - 1.5, y0: q.y0 - 1.5, x1: q.x1 + 1.5, y1: q.y1 + 1.5 }));
   const doors = [...built.map((q) => q.door), ...houseLots.map((l) => l.door)];
   const free = (x: number, y: number, pad: number) => roadEdgeDist(x, y) > pad && !doors.some((d) => Math.hypot(d.x - x, d.y - y) < 4.5) && !blocks.some((q) => x > q.x0 && x < q.x1 && y > q.y0 && y < q.y1) && x > TOWN_BOUNDS.x0 + 4 && x < TOWN_BOUNDS.x1 - 4 && y > TOWN_BOUNDS.y0 + 4 && y < TOWN_BOUNDS.y1 - 4;
   for (const r of ROADS)

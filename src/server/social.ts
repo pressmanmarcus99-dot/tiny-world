@@ -9,6 +9,7 @@ import { hourAt } from '../watch/gameClock';
 import { payMul } from '../watch/geo';
 import { MENUS } from '../watch/scape';
 import { ParkSim } from './park';
+import { PARK_ORIGIN, inParkZone } from '../watch/city';
 import { RESALE } from '../watch/goods';
 /** Job pay earned so far that an account needs before it may claim shifts in a city of this tier. */
 const TIER_TRACK = [0, 0, 0, 2_000, 10_000, 40_000];
@@ -381,7 +382,7 @@ export class Social {
 
   // ---------------------------------------------------------------- places and avatars
   private leavePlace(c: Conn): void {
-    if (c.place === 'park') this.park.leave(c.id);
+    this.park.leave(c.id);
     if (c.cars?.length) for (const o of this.members(c.place)) if (o.id !== c.id) this.send(o.id, { type: 'parked', id: c.id, cars: [] });
     this.rides.delete(c.id);
     this.dineDrop(c);
@@ -401,7 +402,6 @@ export class Social {
     }
     this.leavePlace(c);
     c.place = place;
-    if (place === 'park') this.park.join(id);
     for (const o of this.members(place)) if (o.id !== c.id && o.cars?.length) this.send(id, { type: 'parked', id: o.id, cars: o.cars });
     this.pushCars(c);
     this.dineAvail(c);
@@ -416,6 +416,10 @@ export class Social {
     const x = n('x'), y = n('y'), z = n('z'), yaw = n('yaw');
     if (x === null || y === null || z === null || yaw === null || Math.abs(x) > 5000 || Math.abs(y) > 5000) return;
     c.pos = { x, y, z, yaw, pose: m.pose === 'sit' || m.pose === 'lie' ? m.pose : 'stand', em: typeof m.em === 'number' && m.em >= 0 && m.em <= 20 ? Math.floor(m.em) : 0, ...(decodeLook(m.lk) ? { lk: m.lk as string } : {}), ...(typeof m.cv === 'string' && /^[a-z]{2,12}:\d{1,9}(:[a-z0-9.]{1,60})?$/.test(m.cv) ? { cv: m.cv } : {}), ...(typeof m.ci === 'string' && /^[\w-]{1,24}$/.test(m.ci) && typeof m.cv === 'string' ? { ci: m.ci, op: m.op === 1 ? 1 : 0 } : {}), ...(typeof m.mu === 'number' && m.mu >= 1 && m.mu <= 12 ? { mu: Math.floor(m.mu) } : {}) };
+    // Riverside Park is part of the open town: you are in it while you stand inside its fence (on foot)
+    const inside = c.place === 'town' && !c.pos.cv && inParkZone(x, y);
+    if (inside && !this.park.members.has(id)) this.park.join(id);
+    else if (!inside && this.park.members.has(id)) this.park.leave(id);
   }
 
   // ---------------------------------------------------------------- the park
@@ -424,18 +428,12 @@ export class Social {
     (id, m) => this.send(id, m),
     (id) => {
       const c = this.conns.get(id);
-      return c && c.place === 'park' && c.pos ? { id, name: c.name, x: c.pos.x, y: c.pos.y, yaw: c.pos.yaw } : null;
+      return c && c.place === 'town' && c.pos ? { id, name: c.name, x: c.pos.x - PARK_ORIGIN.x, y: c.pos.y - PARK_ORIGIN.y, yaw: c.pos.yaw } : null;
     },
     () => this.rng(),
-    (id, x, y, yaw) => {
-      const c = this.conns.get(id);
-      if (c?.place === 'park' && c.pos) {
-        c.pos.x = x; c.pos.y = y; c.pos.yaw = yaw; c.pos.z = 0; c.pos.pose = 'stand';
-      }
-    },
   );
   parkMsg(id: number, m: Record<string, unknown>): void {
-    if (this.conns.get(id)?.place === 'park') this.park.msg(id, m);
+    if (this.park.members.has(id)) this.park.msg(id, m);
   }
 
   // ---------------------------------------------------------------- shared cars

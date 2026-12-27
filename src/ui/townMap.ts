@@ -1,4 +1,4 @@
-import { BUILDINGS, LOTS, ROADS, TOWN_BOUNDS, TREES } from '../watch/city';
+import { BUILDINGS, LOTS, PARK_RECT, ROADS, TOWN_BOUNDS, TREES } from '../watch/city';
 
 /** A live Harborview minimap with a full-screen, labelled town map. */
 export class TownMap {
@@ -185,6 +185,11 @@ export class TownMap {
     for (const l of LOTS) {
       const a=pt(l.x0,l.y0), c=pt(l.x1,l.y1);
       ctx.fillStyle='#78a16c';ctx.globalAlpha=.65;ctx.fillRect(a[0],a[1],c[0]-a[0],c[1]-a[1]);ctx.globalAlpha=1;
+    }
+    { // Riverside Park, in the open: a green block with a label
+      const a=pt(PARK_RECT.x0,PARK_RECT.y0), c=pt(PARK_RECT.x1,PARK_RECT.y1);
+      ctx.fillStyle='#3f9a52';ctx.globalAlpha=.8;ctx.fillRect(Math.min(a[0],c[0]),Math.min(a[1],c[1]),Math.abs(c[0]-a[0]),Math.abs(c[1]-a[1]));ctx.globalAlpha=1;
+      ctx.fillStyle='#e8ffe8';ctx.font='bold 10px sans-serif';ctx.fillText('RIVERSIDE PARK',Math.min(a[0],c[0])+4,(a[1]+c[1])/2);
     }
     ctx.fillStyle='#285b38';
     for (const t of TREES) { const p=pt(t.x,t.y);ctx.beginPath();ctx.arc(p[0],p[1],detailed?3:1.6,0,Math.PI*2);ctx.fill(); }

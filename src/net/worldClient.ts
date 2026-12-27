@@ -541,13 +541,11 @@ export class WorldClient {
         this.onSms(m.msg as SmsMsg);
         break;
       case 'pk':
-        if (this.place === 'park') this.parkSnap = { ...m, at: performance.now() };
+        this.parkSnap = { ...m, at: performance.now() };
         break;
       case 'pkEv':
-        if (this.place === 'park') {
-          this.parkEvents.push(m);
-          if (this.parkEvents.length > 200) this.parkEvents.splice(0, 100);
-        }
+        this.parkEvents.push(m);
+        if (this.parkEvents.length > 200) this.parkEvents.splice(0, 100);
         break;
       case 'crowd':
         if (m.place === this.place) {

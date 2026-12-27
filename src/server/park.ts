@@ -2,7 +2,8 @@
 // a baseball and a basketball); this module moves them, decides who catches or picks them up, and keeps the rules and the score of football,
 // baseball and basketball. The clients send only what the player did (throw here, swing, join a team); where the ball goes is decided here,
 // so every player sees the same ball and the same score. Positions of the players come from the world's presence (they walk on their own).
-import { BALL_KINDS, BALL_R, BASES, BATTER_BOX, COURT_C, BASKET_TIME, BASKET_WIN, COURT, DIA, FOOT, FOOT_MID, FOOT_TIME, FOOT_WIN, HOOPS, MOUND, PARK, SPAWN, SPORTS, SPORT_NAME, TEAM_NAME, THREE, isFair, launch, newBall, resting, shotTo, stepBall, type Ball, type BallKind, type Sport, type Team } from '../watch/parkGames';
+import { BATS } from '../watch/wardrobe';
+import { BALL_KINDS, FILL_OK, CROSSBAR, DIVE, GOALPOST, NEUTRAL, POST_HALF, TEAM_SIZE, dirOf, fbLegal, BALL_R, BASES, BATTER_BOX, BASKET_TIME, BASKET_WIN, COURT, DIA, FOOT, FOOT_MID, FOOT_TIME, FOOT_WIN, HOOPS, MOUND, PARK, SPAWN, SPORTS, SPORT_NAME, TEAM_NAME, THREE, isFair, launch, newBall, resting, shotTo, stepBall, type Ball, type BallKind, type Sport, type Team } from '../watch/parkGames';
 
 export interface ParkPerson {
   id: number;
@@ -29,10 +30,14 @@ interface Football {
   live: boolean;
   air: boolean;
   cool: number;
-  try: boolean;
-  punt: boolean;
-  kickoff: boolean;
-  snapper: number;
+  /** pre: lining up (the centre snaps with Space), snap: the ball is on its way to the QB, live: the play, dead: between plays, kick: a punt or a field goal in the air. */
+  phase: 'pre' | 'snap' | 'live' | 'dead' | 'kick';
+  qb: number;
+  ctr: number;
+  preT: number;
+  snapT: number;
+  hike: boolean;
+  kick: { type: 'punt' | 'fg'; team: Team; spot: number; prevX: number; t: number } | null;
 }
 interface Runner {
   id: number;
@@ -72,7 +77,19 @@ export interface Bot extends ParkPerson {
   home: { x: number; y: number };
   wait: number;
   aim: number;
+  /** Team bots (the ones that fill a side) have a sport and a team; Sam has neither. */
+  sport?: Sport;
+  team?: Team;
+  /** Seconds left diving, and lying on the ground after a dive. */
+  dive?: number;
+  lie?: number;
+  /** What the bot is doing this play (a route number, a rush ...). */
+  slot?: number;
 }
+const ORD = ['', '1st', '2nd', '3rd', '4th'];
+/** The sports whose bots are written (more are switched on as their games get bots). */
+export { FILL_OK };
+const JUMP_T = 0.8;
 
 export class ParkSim {
   readonly balls: Record<BallKind, Ball> = { catch: newBall('catch'), football: newBall('football'), baseball: newBall('baseball'), basket: newBall('basket') };
@@ -87,10 +104,27 @@ export class ParkSim {
   private idle: Record<BallKind, number> = { catch: 0, football: 0, baseball: 0, basket: 0 };
   private msgs: Record<Sport, string> = { football: '', baseball: '', basket: '' };
   private shots = new Map<number, number>();
+  /** Jumps in progress (J): the height follows a parabola over JUMP_T seconds. */
+  private jumps = new Map<number, { t0: number; peak: number }>();
+  jumpH(id: number): number {
+    const j = this.jumps.get(id);
+    if (!j) return 0;
+    const u = (this.clock - j.t0) / JUMP_T;
+    return u < 0 || u > 1 ? 0 : j.peak * 4 * u * (1 - u);
+  }
+  private doJump(id: number, boost: number): void {
+    if (!this.cool(`jp${id}`, JUMP_T + 0.15)) return;
+    const b = Math.max(1, Math.min(1.6, Number.isFinite(boost) ? boost : 1));
+    this.jumps.set(id, { t0: this.clock, peak: 0.6 * b });
+    this.event('jump', id, { peak: Math.round(0.6 * b * 100) / 100 });
+  }
   private freeSwing: { id: number; t: number } | null = null;
-  private samPlayers = new Set<number>();
-  private botFill: Record<Sport, boolean> = { football: false, baseball: false, basket: false };
-  private sportBots: Bot[] = [];
+  private dives = new Map<number, { until: number; hit: boolean }>();
+  /** Which sports have the bots filling the teams (the panel's switch). */
+  readonly fill: Record<Sport, boolean> = { football: false, baseball: false, basket: false };
+  private nextBot = -10;
+  /** A test seam: when set, this team wins the coin toss. */
+  coinWinner: Team | null = null;
 
   constructor(
     private readonly send: Send,
@@ -104,12 +138,15 @@ export class ParkSim {
     return this.who(id);
   }
   private everyone(): number[] {
-    return [...this.members, ...this.bots.map((b) => b.id), ...this.sportBots.map((b) => b.id)];
+    return [...this.members, ...this.bots.map((b) => b.id)];
   }
-  readonly bots: Bot[] = [{ id: -1, name: 'Sam', x: 6, y: 4, yaw: 0, home: { x: 6, y: 4 }, wait: 0, aim: 0 }];
+  readonly bots: Bot[] = [
+    { id: -1, name: 'Sam', x: 6, y: 4, yaw: 0, home: { x: 6, y: 4 }, wait: 0, aim: 0 },
+    { id: -2, name: 'Dave', x: -2, y: 6, yaw: Math.PI, home: { x: -2, y: 6 }, wait: 0.7, aim: 0 },
+  ];
 
   private newFootball(): Football {
-    return { st: 'lobby', a: 0, b: 0, poss: 'A', down: 1, fd: FOOT_MID.x + 12, los: { ...FOOT_MID }, clock: FOOT_TIME, live: false, air: false, cool: 0, try: false, punt: false, kickoff: false, snapper: 0 };
+    return { st: 'lobby', a: 0, b: 0, poss: 'A', down: 1, fd: FOOT_MID.x + 12, los: { ...FOOT_MID }, clock: FOOT_TIME, live: false, air: false, cool: 0, phase: 'pre', qb: 0, ctr: 0, preT: 0, snapT: 0, hike: false, kick: null };
   }
   private newBaseball(): Baseball {
     return { st: 'lobby', a: 0, b: 0, inning: 1, top: true, outs: 0, balls: 0, strikes: 0, phase: 'wait', batter: 0, pitcher: 0, runners: [], order: { A: 0, B: 0 }, swingT: 0, swung: false, flight: 'none', liveT: 0 };
@@ -123,10 +160,17 @@ export class ParkSim {
     this.members.add(id);
     this.snapshot(id);
   }
+  /** Players who told Sam they want to play catch. He only throws to (and chases for) these. */
+  readonly samWith = new Set<number>();
+  /** Same for Dave, Sam's friend (separate yes/no). */
+  readonly daveWith = new Set<number>();
+  private withOf(bot: Bot): Set<number> {
+    return bot.id === -2 ? this.daveWith : this.samWith;
+  }
   leave(id: number): void {
-    this.members.delete(id);
-    this.samPlayers.delete(id);
-    if (!this.samPlayers.size && this.balls.catch.h === -1) this.put(this.balls.catch, this.bots[0].x, this.bots[0].y);
+    if (!this.members.delete(id)) return;
+    this.samWith.delete(id);
+    this.daveWith.delete(id);
     for (const b of Object.values(this.balls)) if (b.h === id) this.release(b);
     for (const s of SPORTS) if (this.roster[s].delete(id)) this.rosterChanged(s);
     if (!this.members.size) {
@@ -205,16 +249,28 @@ export class ParkSim {
       case 'start':
         if (sport) this.start(id, sport);
         break;
+      case 'sam': {
+        const dave = m.who === 'dave';
+        const set = dave ? this.daveWith : this.samWith;
+        const nm = dave ? 'Dave' : 'Sam';
+        if (m.play) {
+          set.add(id);
+          this.send(id, { type: 'pkEv', e: 'say', text: `${nm}: ${dave ? 'Yeah, throw it here!' : "Sure, let's play catch!"}` });
+        } else {
+          set.delete(id);
+          this.send(id, { type: 'pkEv', e: 'say', text: `${nm}: No problem. I'll be around.` });
+        }
+        break;
+      }
+      case 'fill':
+        // the panel's "bots fill the teams" switch (only between games)
+        if (sport && FILL_OK[sport] && this.stage(sport) !== 'play') {
+          this.fill[sport] = !!m.on;
+          this.say(`${SPORT_NAME[sport]}: ${this.fill[sport] ? `bots will fill the teams (${TEAM_SIZE[sport]} a side)` : 'bots will not fill the teams'}.`, sport);
+        }
+        break;
       case 'reset':
         if (sport && this.roster[sport].has(id)) this.resetGame(sport);
-        break;
-      case 'sam':
-        if (m.choice === 'yes') { this.samPlayers.add(id); this.say('Sam: Great! Let’s play catch. Throw me the ball and I’ll send it back.'); }
-        else if (m.choice === 'stop' || m.choice === 'no') { this.samPlayers.delete(id); this.say(m.choice === 'stop' ? 'Sam: Okay, we’ll stop playing.' : 'Sam: No problem. Maybe another time.'); if (!this.samPlayers.size && this.balls.catch.h === -1) this.put(this.balls.catch, this.bots[0].x, this.bots[0].y); }
-        else return;
-        break;
-      case 'botFill':
-        if (sport) this.fillBots(sport, m.enabled !== false);
         break;
       case 'act':
         this.act(id, p, m);
@@ -225,8 +281,9 @@ export class ParkSim {
     return s === 'football' ? this.fb.st : s === 'baseball' ? this.bb.st : this.bk.st;
   }
   private rosterChanged(s: Sport): void {
-    const n = (t: Team): number => [...this.roster[s].values()].filter((x) => x === t).length;
-    if (this.stage(s) === 'play' && (n('A') === 0 || n('B') === 0)) {
+    const n = (t: Team): number => [...this.roster[s]].filter(([id, x]) => x === t && id > 0).length;
+    const nb = (t: Team): number => [...this.roster[s].values()].filter((x) => x === t).length;
+    if (this.stage(s) === 'play' && (nb('A') === 0 || nb('B') === 0 || (n('A') === 0 && n('B') === 0))) {
       this.say(`${SPORT_NAME[s]}: a team has no players left. Game over.`, s);
       this.setStage(s, 'over');
     }
@@ -240,7 +297,32 @@ export class ParkSim {
   private ballOf(s: Sport): Ball {
     return this.balls[s];
   }
+  /** Take the bots that were filling a game's teams back out of the park. */
+  private clearTeamBots(s: Sport): void {
+    for (const b of [...this.bots]) {
+      if (b.sport !== s) continue;
+      const h = this.heldBy(b.id);
+      if (h) this.release(h);
+      this.roster[s].delete(b.id);
+      this.bots.splice(this.bots.indexOf(b), 1);
+    }
+  }
+  /** Bots fill every team up to its size (when the panel's switch is on). */
+  private fillTeams(s: Sport): void {
+    if (!this.fill[s]) return;
+    for (const t of ['A', 'B'] as Team[]) {
+      let have = [...this.roster[s].values()].filter((x) => x === t).length;
+      while (have < TEAM_SIZE[s]) {
+        const id = this.nextBot--;
+        const n = ++have;
+        const sp = SPAWN[s === 'football' ? 'football' : s === 'baseball' ? 'baseball' : 'basket'];
+        this.bots.push({ id, name: `${TEAM_NAME[t]} bot ${n}`, x: sp.x, y: sp.y, yaw: 0, home: { x: sp.x, y: sp.y }, wait: 0, aim: 0, sport: s, team: t });
+        this.roster[s].set(id, t);
+      }
+    }
+  }
   private resetGame(s: Sport): void {
+    this.clearTeamBots(s);
     if (s === 'football') this.fb = this.newFootball();
     else if (s === 'baseball') this.bb = this.newBaseball();
     else this.bk = this.newBasket();
@@ -248,34 +330,17 @@ export class ParkSim {
     this.put(b, SPAWN[b.k].x, SPAWN[b.k].y);
     this.say(`${SPORT_NAME[s]}: ready for a new game. Pick teams and start.`, s);
   }
-  private fillBots(s: Sport, enabled: boolean): void {
-    if (this.stage(s) === 'play') { this.say('Bot fill can only be changed before the game starts.', s); return; }
-    this.botFill[s] = enabled;
-    for (const [pid] of [...this.roster[s]]) if (pid < -1) this.roster[s].delete(pid);
-    this.sportBots = this.sportBots.filter((b) => [...this.roster.football, ...this.roster.baseball, ...this.roster.basket].some(([id]) => id === b.id));
-    if (enabled) {
-      const names = ['Alex','Jordan','Riley','Casey','Taylor','Morgan'];
-      for (let i=0;i<6;i++) {
-        const id = (s === 'football' ? -10 : s === 'baseball' ? -20 : -30) - i;
-        const team: Team = i < 3 ? 'A' : 'B';
-        const bot: Bot = { id, name: names[i], x: s === 'football' ? FOOT_MID.x + (team === 'A' ? -7 : 7) : s === 'baseball' ? BASES[i % 3].x : COURT_C.x, y: s === 'football' ? FOOT_MID.y + (i%3-1)*4 : s === 'baseball' ? BASES[i%3].y : COURT_C.y + (i%3-1)*3, yaw: team === 'A' ? 0 : Math.PI, home: { x: 0, y: 0 }, wait: 0, aim: 0 };
-        bot.home = { x: bot.x, y: bot.y }; this.sportBots.push(bot); this.roster[s].set(id, team);
-      }
-    }
-    this.say(enabled ? `${SPORT_NAME[s]}: bot fill enabled. Six computer players joined.` : `${SPORT_NAME[s]}: bot fill disabled.`, s);
-    this.rosterChanged(s);
-  }
   private start(id: number, s: Sport): void {
     if (this.stage(s) === 'play') return;
     const teams = [...this.roster[s].values()];
     if (!this.roster[s].has(id)) return void this.send(id, { type: 'pkEv', e: 'say', text: 'Join a team first.' });
-    if (!teams.includes('A') || !teams.includes('B')) return void this.send(id, { type: 'pkEv', e: 'say', text: 'Both teams need at least one player.' });
+    if (!this.fill[s] && (!teams.includes('A') || !teams.includes('B'))) return void this.send(id, { type: 'pkEv', e: 'say', text: 'Both teams need at least one player (or switch on the bots).' });
     this.resetGame(s);
+    this.fillTeams(s);
     this.setStage(s, 'play');
     if (s === 'football') {
-      const winner: Team = this.rng() <= 0.5 ? 'A' : 'B';
-      this.say(`Coin toss: ${TEAM_NAME[winner]} win and choose to receive. Kickoff!`, s);
-      this.kickoff(winner);
+      this.fbCoin();
+      this.fbSetup();
     } else if (s === 'baseball') {
       this.bbNextBatter();
       this.say(`Baseball: ${DIA.innings} innings. Red bats first.`, s);
@@ -305,18 +370,21 @@ export class ParkSim {
     if (d0 > 48) (tx = p.x + ((tx - p.x) / d0) * 48), (ty = p.y + ((ty - p.y) / d0) * 48);
     tx = Math.max(PARK.x0 + 1, Math.min(PARK.x1 - 1, tx));
     ty = Math.max(PARK.y0 + 1, Math.min(PARK.y1 - 1, ty));
-    if (m.mode === 'swing' || m.mode === 'pull' || m.mode === 'opposite') return void this.swing(id, p, m.mode);
-    if (m.mode === 'fieldGoal') return void this.fieldGoal(id, p);
-    if (m.mode === 'punt') return void this.punt(id, p);
-    if (m.mode === 'footballAction') return void this.footballAction(id, p, !!mine);
-    if (m.mode === 'block') return void this.blockAttempt(id, p);
-    if (m.mode === 'jumpBlock') return void this.blockAttempt(id, p, true);
-    if (!mine) return void this.steal(id, p);
+    if (m.mode === 'jump') return void this.doJump(id, Number(m.boost));
+    if (m.mode === 'dive') return void this.doDive(id);
+    if (m.mode === 'swat') return void this.doSwat(id, p);
+    if (m.mode === 'fg' || m.mode === 'punt') return void this.fbKick(id, m.mode);
+    if (m.mode === 'snap') return void this.fbSnapKey(id);
+    if (!mine) {
+      if (m.mode === 'swing') return void this.swing(id, p, m.side === 'pull' ? 1 : m.side === 'oppo' ? -1 : 0, Number(m.bat));
+      return void this.steal(id, p);
+    }
     if (!this.cool(`t${id}`, 0.35)) return;
     const b = mine;
+    const t0 = this.team(id, 'baseball');
     const hand = { x: p.x + Math.cos(p.yaw) * 0.35, y: p.y + Math.sin(p.yaw) * 0.35, z: 1.45 };
     const dist = Math.hypot(tx - hand.x, ty - hand.y);
-    if (b.k === 'baseball' && this.bb.st === 'play' && this.bb.phase === 'wait' && this.bb.pitcher === id && Math.hypot(p.x - MOUND.x, p.y - MOUND.y) < 3.2) return void this.pitch(id, b, hand, power);
+    if (b.k === 'baseball' && this.bb.st === 'play' && this.bb.phase === 'wait' && t0 === (this.bb.top ? 'B' : 'A') && Math.hypot(p.x - MOUND.x, p.y - MOUND.y) < 3.2) return void this.pitch(id, b, hand, power, Number(m.px), Number(m.pz));
     b.h = 0;
     b.x = hand.x;
     b.y = hand.y;
@@ -324,13 +392,18 @@ export class ParkSim {
     b.by = id;
     b.at = this.clock;
     b.bounces = 0;
-    if (b.k === 'basket' && (m.mode === 'shoot' || m.mode === 'jumpShoot')) {
+    if (b.k === 'basket' && m.mode === 'shoot') {
       const team = this.team(id, 'basket');
       const hoop = HOOPS[this.bk.st === 'play' && team ? team : nearestHoop(p.x, p.y)];
       const sd = Math.hypot(hoop.x - hand.x, hoop.y - hand.y);
-      const s = shotTo({ x: hand.x, y: hand.y, z: 2.1 }, { x: hoop.x, y: hoop.y });
-      b.z = 2.1;
-      const err = 0.035 + 0.013 * sd + 0.14 * Math.abs(power - 0.55) + (m.mode === 'jumpShoot' ? 0.015 : 0);
+      // a jump shot is released higher and a bit truer, and only a jumping defender can get a hand on it
+      const jh = this.jumpH(id);
+      const up = jh > 0.12;
+      const rz = 2.1 + (up ? jh : 0);
+      const s = shotTo({ x: hand.x, y: hand.y, z: rz }, { x: hoop.x, y: hoop.y });
+      b.z = rz;
+      const err = (0.035 + 0.013 * sd + 0.14 * Math.abs(power - 0.55)) * (up ? 0.8 : 1);
+      if (up) this.event('jumpshot', id);
       b.vx = s.vx + this.gauss(err) / s.t;
       b.vy = s.vy + this.gauss(err) / s.t;
       b.vz = s.vz;
@@ -368,58 +441,12 @@ export class ParkSim {
     this.event('miss', id);
   }
 
-  private footballAction(id: number, p: ParkPerson, carrying: boolean): void {
-    if (this.fb.st !== 'play' || !this.fb.live) return;
-    const ball = this.balls.football;
-    if (carrying && ball.h === id) {
-      // Z while carrying is a forward dive; it gains a short burst but still ends on contact.
-      const dir = this.fb.poss === 'A' ? 1 : -1;
-      this.event('dive', id, { sport: 'football' });
-      this.endDown(ball, { id, name: p.name, x: p.x + dir * 1.5, y: p.y }, 'dives forward');
-      return;
-    }
-    const myTeam = this.team(id, 'football');
-    if (!myTeam) return;
-    const carrier = ball.h ? this.person(ball.h) : null;
-    if (carrier && this.team(ball.h, 'football') !== myTeam) {
-      const d = Math.hypot(carrier.x - p.x, carrier.y - p.y);
-      if (d <= 2.0) { this.endDown(ball, carrier, `is tackled by ${p.name}`); return; }
-    }
-    const victim = [...this.roster.football].filter(([pid, team]) => team !== myTeam && pid !== ball.h).map(([pid]) => this.person(pid)).filter((v): v is ParkPerson => !!v).sort((a,b) => Math.hypot(a.x-p.x,a.y-p.y)-Math.hypot(b.x-p.x,b.y-p.y))[0];
-    if (victim && Math.hypot(victim.x-p.x,victim.y-p.y) <= 2.0) {
-      this.say(`Pass interference (PI)! ${p.name} tackled ${victim.name} without the ball. 15-yard penalty.`, 'football');
-      const dir=this.fb.poss==='A'?1:-1; this.fb.los.x=Math.max(FOOT.x0+1,Math.min(FOOT.x1-1,this.fb.los.x+dir*15)); this.fb.fd=this.fb.los.x+dir*12; this.fb.down=1; this.fb.live=false; this.fb.air=false; this.put(ball,this.fb.los.x,this.fb.los.y); this.event('penalty',id,{sport:'football',kind:'PI'});
-    } else this.event('miss', id, { sport: 'football' });
-  }
-  private blockAttempt(id: number, p: ParkPerson, jump = false): void {
-    this.event('blockAttempt', id, { sport: this.fb.st === 'play' ? 'football' : 'basket' });
-    if (this.fb.st === 'play' && this.fb.air && this.team(id, 'football') && this.team(id, 'football') !== this.fb.poss) {
-      const ball = this.balls.football;
-      const dBall = Math.hypot(ball.x - p.x, ball.y - p.y);
-      const receiver = [...this.roster.football].filter(([, t]) => t === this.fb.poss).map(([pid]) => this.person(pid)).filter((v): v is ParkPerson => !!v).sort((a,b) => Math.hypot(a.x-p.x,a.y-p.y)-Math.hypot(b.x-p.x,b.y-p.y))[0];
-      if (dBall < (jump ? 2.4 : 1.7) && ball.z > .3 && ball.z < 3.2) {
-        this.take(id, ball); this.fb.poss = this.team(id, 'football')!; this.fb.live = true; this.fb.air = false; this.fb.down = 1; this.fb.los = { x: ball.x, y: ball.y }; this.fb.fd = ball.x + (this.fb.poss === 'A' ? 12 : -12);
-        this.say(`${p.name} breaks up the pass${jump ? ' with a leap' : ''}! Possession changes.`, 'football'); this.event('block', id, { sport: 'football' }); return;
-      }
-      if (receiver && Math.hypot(receiver.x-p.x,receiver.y-p.y) < 1.7) { this.say(`Pass interference on ${p.name}! 15-yard penalty and automatic first down.`, 'football'); this.fb.los.x += this.fb.poss === 'A' ? 15 : -15; this.fb.fd = this.fb.los.x + (this.fb.poss === 'A' ? 12 : -12); this.fb.down = 1; this.fb.air = false; this.fb.live = false; this.put(ball,this.fb.los.x,this.fb.los.y); this.event('penalty',id,{sport:'football',kind:'PI'}); return; }
-    }
-    if (this.fb.st === 'play' && this.fb.live && this.team(id,'football') && this.team(id,'football') !== this.fb.poss) {
-      const receiver=[...this.roster.football].filter(([,t])=>t===this.fb.poss).map(([pid])=>this.person(pid)).filter((v):v is ParkPerson=>!!v).sort((a,b)=>Math.hypot(a.x-p.x,a.y-p.y)-Math.hypot(b.x-p.x,b.y-p.y))[0];
-      if(receiver && Math.hypot(receiver.x-p.x,receiver.y-p.y)<1.6) {
-        this.say(`Pass interference on ${p.name}! 15-yard penalty and automatic first down.`, 'football');
-        const dir=this.fb.poss==='A'?1:-1;this.fb.los.x=Math.max(FOOT.x0+1,Math.min(FOOT.x1-1,this.fb.los.x+dir*15));this.fb.fd=this.fb.los.x+dir*12;this.fb.down=1;this.fb.live=false;this.fb.air=false;this.put(this.balls.football,this.fb.los.x,this.fb.los.y);this.event('penalty',id,{sport:'football',kind:'PI'});return;
-      }
-    }
-    if (this.bk.st === 'play' && this.team(id,'basket')) {
-      const ball=this.balls.basket; const carrier=ball.h ? this.person(ball.h) : null;
-      if (carrier && this.team(carrier.id,'basket') !== this.team(id,'basket') && Math.hypot(carrier.x-p.x,carrier.y-p.y) < (jump?2.4:1.5)) { this.take(id,ball); this.event('block',id,{sport:'basket'}); this.say(`${p.name} blocks the shot!`,'basket'); return; }
-      if (!carrier && ball.z > .55 && Math.hypot(ball.x-p.x,ball.y-p.y) < (jump?2.1:1.4)) { this.take(id,ball); this.event('block',id,{sport:'basket'}); this.say(`${p.name} swats the ball out of the air!`,'basket'); return; }
-    }
-    this.event('miss', id);
-  }
-
-  private pitch(id: number, b: Ball, hand: { x: number; y: number; z: number }, power: number): void {
+  /** Whoever stands on the mound on the fielding team can pitch. px: -1..1 across the plate (left..right), pz: 0..1 low..high. Harder throws are faster but wilder. */
+  private pitch(id: number, b: Ball, hand: { x: number; y: number; z: number }, power: number, px = 0, pz = 0.5): void {
     const bb = this.bb;
+    bb.pitcher = id;
+    const zx = Number.isFinite(px) ? Math.max(-1.4, Math.min(1.4, px)) : 0;
+    const zz = Number.isFinite(pz) ? Math.max(-0.3, Math.min(1.3, pz)) : 0.5;
     b.h = 0;
     b.x = hand.x;
     b.y = hand.y;
@@ -427,8 +454,9 @@ export class ParkSim {
     b.by = id;
     b.at = this.clock;
     b.bounces = 0;
-    const aim = { x: DIA.hx + this.gauss(0.5) + (power - 0.5) * 0.3, y: DIA.hy + 0.3, z: 0.85 + this.gauss(0.45) };
-    const v = launch(b, aim, 0.75 + (1 - power) * 0.3);
+    const wild = 0.12 + 0.32 * power * power;
+    const aim = { x: DIA.hx + zx * 0.6 + this.gauss(wild), y: DIA.hy + 0.3, z: 0.3 + zz * 1.1 + this.gauss(wild * 0.9) };
+    const v = launch(b, aim, 0.95 - power * 0.35);
     b.vx = v.vx;
     b.vy = v.vy;
     b.vz = v.vz;
@@ -436,7 +464,10 @@ export class ParkSim {
     bb.swung = false;
     this.event('throw', id, { k: 'baseball', pitch: 1 });
   }
-  private swing(id: number, p: ParkPerson, style: unknown = 'swing'): void {
+  private swing(id: number, p: ParkPerson, side = 0, bat = 0): void {
+    this.swingSide = side;
+    this.swingBat = Number.isFinite(bat) ? Math.max(0, Math.min(BATS.length - 1, Math.floor(bat))) : 0;
+    this.swingAt = this.clock;
     const bb = this.bb;
     if (bb.st !== 'play') {
       // free batting: anyone at the plate may swing at a ball that comes by
@@ -446,9 +477,8 @@ export class ParkSim {
       return;
     }
     if (bb.batter !== id || !this.cool(`w${id}`, 0.6)) return;
-    bb.swingT = style === 'swing' ? 0.42 : 0.58;
-    (bb as Baseball & { swingStyle?: string }).swingStyle = style === 'pull' || style === 'opposite' ? style : 'normal';
-    this.event('swing', id, { style });
+    bb.swingT = 0.55;
+    this.event('swing', id);
   }
 
   // ------------------------------------------------------------------ the clock
@@ -460,8 +490,15 @@ export class ParkSim {
     if (this.freeSwing && (this.freeSwing.t -= dt) <= 0) this.freeSwing = null;
     if (this.fb.cool > 0) this.fb.cool -= dt;
     if (this.bk.restrictT > 0 && (this.bk.restrictT -= dt) <= 0) this.bk.restrict = null;
+    for (const b of this.bots) {
+      if ((b.dive ?? 0) > 0) {
+        if ((b.dive = (b.dive ?? 0) - dt) <= 0) b.lie = DIVE.prone;
+      } else if ((b.lie ?? 0) > 0) b.lie = (b.lie ?? 0) - dt;
+    }
     this.botsTick(dt);
-    this.sportBotsTick(dt);
+    this.fbBots(dt);
+    this.bbBots(dt);
+    this.bkBots(dt);
     for (const b of Object.values(this.balls)) this.stepOne(b, dt);
     const fs = this.freeSwing;
     const bl = this.balls.baseball;
@@ -484,6 +521,7 @@ export class ParkSim {
   }
   private finish(s: Sport, a: number, b: number): void {
     this.setStage(s, 'over');
+    this.clearTeamBots(s);
     this.say(`${SPORT_NAME[s]} final: Red ${a}, Blue ${b}. ${a === b ? 'A tie.' : `${a > b ? 'Red' : 'Blue'} wins!`}`, s);
     this.event('end', 0, { sport: s, a, b });
   }
@@ -498,6 +536,7 @@ export class ParkSim {
       return;
     }
     const ev = stepBall(b, dt);
+    if (b.k === 'basket') this.blockCheck(b);
     if (ev.swish) this.swish(b, ev.swish);
     if (this.catchChecks(b)) return;
     if (resting(b)) this.idle[b.k] += dt;
@@ -509,14 +548,32 @@ export class ParkSim {
     }
   }
 
-  private checkSnapFouls(): string | null {
-    const f=this.fb, dir=f.poss==='A'?1:-1;
-    for(const [id,t] of this.roster.football){const p=this.person(id);if(!p)continue;const ahead=dir*(p.x-f.los.x);
-      if(t===f.poss && ahead>1.0 && id!==f.snapper)return `False start! ${p.name} moved before the snap. Five-yard penalty.`;
-      if(t!==f.poss && ahead < -1.0)return `Offside! ${p.name} crossed the line early. Five-yard penalty.`;
+  /** A defender who jumps next to the shooter can swat the shot away. */
+  private blockCheck(b: Ball): void {
+    if (b.h || !b.by || this.clock - b.at > 0.8 || b.vz === undefined) return;
+    const by = this.person(b.by);
+    if (!by) return;
+    const st = this.team(b.by, 'basket');
+    for (const id of this.everyone()) {
+      if (id === b.by) continue;
+      if (this.bk.st === 'play' && (this.team(id, 'basket') === null || this.team(id, 'basket') === st)) continue;
+      const jh = this.jumpH(id);
+      if (jh < 0.22) continue;
+      const p = this.person(id);
+      if (!p || Math.hypot(p.x - b.x, p.y - b.y) > 1.25 || b.z > 2.35 + jh || b.z < 1.3) continue;
+      const away = Math.atan2(b.y - p.y, b.x - p.x) + (this.rng() - 0.5);
+      b.vx = Math.cos(away) * 5;
+      b.vy = Math.sin(away) * 5;
+      b.vz = -1;
+      const from = b.by;
+      b.by = id;
+      b.at = this.clock - 1;
+      this.say(`${p.name} blocks ${by.name}'s shot!`, 'basket');
+      this.event('block', id, { from });
+      return;
     }
-    return null;
   }
+
   /** Does anyone catch or pick up this loose ball? Returns true if somebody now holds it. */
   private catchChecks(b: Ball): boolean {
     const air = b.z > 0.45;
@@ -527,7 +584,7 @@ export class ParkSim {
       const p = this.person(id);
       if (!p) continue;
       const d = Math.hypot(p.x - b.x, p.y - b.y);
-      if (d > (air ? CATCH_R : PICK_R) || d >= bd) continue;
+      if (d > (air ? (this.dives.has(id) ? CATCH_R * 1.7 : CATCH_R) : PICK_R) || d >= bd) continue;
       if (air && (b.z < 0.25 || b.z > 2.35)) continue;
       if (b.by === id && this.clock - b.at < 0.55) continue;
       if (!this.allowed(id, b)) continue;
@@ -535,10 +592,6 @@ export class ParkSim {
       bd = d;
     }
     if (!best) return false;
-    if (b.k === 'football' && this.fb.st === 'play' && !this.fb.live && !this.fb.air && !this.fb.try) {
-      const foul = this.checkSnapFouls(); if (foul) { const dir=this.fb.poss==='A'?1:-1; this.fb.los.x=Math.max(FOOT.x0+1,Math.min(FOOT.x1-1,this.fb.los.x-dir*5)); this.fb.fd=this.fb.los.x+dir*12; this.put(b,this.fb.los.x,this.fb.los.y); this.say(foul,'football'); this.event('penalty',best.id,{sport:'football',kind:foul.startsWith('False')?'falseStart':'offside'}); return false; }
-      this.fb.snapper = best.id; this.say(`${this.person(best.id)?.name ?? 'Player'} snaps the ball.`, 'football');
-    }
     this.take(best.id, b);
     this.onCatch(best.id, b, air);
     return true;
@@ -550,15 +603,20 @@ export class ParkSim {
     const t = this.team(id, s);
     if (t === null) return false; // spectators keep out of a game
     if (b.k === 'football') {
-      if (!this.fb.live && !this.fb.air) return t === this.fb.poss && this.fb.cool <= 0;
-      return true;
+      const f = this.fb;
+      if (f.phase === 'snap') return id === f.qb;
+      if (f.phase === 'kick') return f.kick?.type === 'punt' && t !== f.kick.team;
+      return f.phase === 'live';
     }
     if (b.k === 'basket') return !(this.bk.restrict && t !== this.bk.restrict);
     // baseball: only the fielding team handles the ball, and only once it is in play (the pitcher takes it at the mound)
     const fielding = this.bb.top ? 'B' : 'A';
     if (t !== fielding) return false;
     if (this.bb.phase === 'pitch') return false;
-    if (this.bb.phase === 'wait') return id === this.bb.pitcher;
+    if (this.bb.phase === 'wait') {
+      const pp = this.person(id);
+      return !!pp && Math.hypot(pp.x - MOUND.x, pp.y - MOUND.y) < 4;
+    }
     return true;
   }
   private onCatch(id: number, b: Ball, caught: boolean): void {
@@ -569,16 +627,23 @@ export class ParkSim {
     const t = this.team(id, s)!;
     if (b.k === 'football') {
       const f = this.fb;
-      const wasKickoff = f.kickoff;
-      f.live = true; f.punt = false; f.kickoff = false; f.air = false;
-      if (wasKickoff || (caught && t !== f.poss)) {
-        f.los = { x: r2(b.x), y: r2(b.y) }; f.fd = b.x + (t === 'A' ? 12 : -12);
+      if (f.phase === 'snap') {
+        f.phase = 'live';
+        f.live = true;
+        f.air = false;
+        return;
       }
-      if (caught && t !== f.poss) {
-        f.poss = t; f.try = false; f.down = 1;
-        f.los = { x: r2(b.x), y: r2(b.y) }; f.fd = b.x + (t === 'A' ? 12 : -12);
-        this.say(`${wasKickoff ? 'Kickoff recovered' : 'Intercepted'} by ${p.name}! ${TEAM_NAME[t]} take over.`, s);
-      } else if (wasKickoff) this.say(`${p.name} fields the kickoff for ${TEAM_NAME[t]}.`, s);
+      if (f.phase === 'kick') return void this.fbPuntCaught(id, t, b);
+      f.live = true;
+      f.air = false;
+      if (t !== f.poss) {
+        // a pass caught by the defence, or a loose ball they fall on: it is their ball
+        f.poss = t;
+        f.down = 1;
+        f.los = { x: r2(b.x), y: r2(b.y) };
+        f.fd = b.x + dirOf(t) * 12;
+        this.say(`${caught ? 'Intercepted' : 'Fumble recovered'} by ${p.name}! ${TEAM_NAME[t]} takes over.`, s);
+      }
     } else if (b.k === 'basket') this.bk.restrict = null;
     else if (b.k === 'baseball') this.bbCaught(id, b, caught);
   }
@@ -603,47 +668,342 @@ export class ParkSim {
   }
 
   // ------------------------------------------------------------------ football
+  /** The players of a team in order: people first (lowest id first), then bots. The first is the QB, the second the centre who snaps. */
+  private fbIds(t: Team): number[] {
+    const ids = [...this.roster.football].filter(([, x]) => x === t).map(([id]) => id);
+    return ids.sort((a, b) => (a < 0 ? 1 : 0) - (b < 0 ? 1 : 0) || Math.abs(a) - Math.abs(b));
+  }
+  private nameOf(id: number): string {
+    return this.person(id)?.name ?? 'Someone';
+  }
+  /** Spot the ball and line up for the next down. */
+  private fbSetup(): void {
+    const f = this.fb;
+    const d = dirOf(f.poss);
+    f.phase = 'pre';
+    f.live = false;
+    f.air = false;
+    f.preT = 0;
+    f.snapT = 0;
+    f.hike = false;
+    f.kick = null;
+    f.los.y = Math.max(FOOT.y0 + 5, Math.min(FOOT.y1 - 5, f.los.y));
+    const o = this.fbIds(f.poss);
+    f.qb = o[0] ?? 0;
+    f.ctr = o[1] ?? o[0] ?? 0;
+    this.put(this.balls.football, f.los.x, f.los.y);
+    const togo = Math.max(1, Math.round(d * (f.fd - f.los.x)));
+    const who = f.qb === f.ctr ? `${this.nameOf(f.qb)} snaps (Space) and plays QB.` : `${this.nameOf(f.ctr)} snaps to ${this.nameOf(f.qb)}.`;
+    this.say(`${TEAM_NAME[f.poss]} ball, ${ORD[Math.min(4, f.down)]} and ${togo}. ${who}${f.down === 4 ? ' 4th down: K field goal, J punt.' : ''}`, 'football');
+  }
+  private fbCoin(): void {
+    const f = this.fb;
+    const heads = this.coinWinner ? this.coinWinner === 'A' : this.rng() < 0.5;
+    const winner: Team = heads ? 'A' : 'B';
+    f.poss = winner;
+    f.los = { x: winner === 'A' ? -46 : -32, y: FOOT_MID.y };
+    f.fd = f.los.x + dirOf(winner) * 12;
+    this.event('coin', 0, { result: heads ? 'heads' : 'tails', winner });
+    this.say(`Coin flip: ${heads ? 'heads' : 'tails'}. ${TEAM_NAME[winner]} wins the toss and takes the ball.`, 'football');
+  }
+
+  /** Space before the snap: the centre snaps; the QB calls for the ball when a bot is the centre. */
+  private fbSnapKey(id: number): void {
+    const f = this.fb;
+    if (f.phase !== 'pre' || this.team(id, 'football') !== f.poss) return;
+    if (id === f.qb && id !== f.ctr) {
+      if (f.ctr < 0) f.hike = true;
+      else this.send(id, { type: 'pkEv', e: 'say', text: 'Your centre has to snap it: wait for the hike.' });
+      return;
+    }
+    if (id !== f.ctr) return;
+    const p = this.person(id);
+    const ball = this.balls.football;
+    if (!p || Math.hypot(p.x - ball.x, p.y - ball.y) > 2.8) return void this.send(id, { type: 'pkEv', e: 'say', text: 'Stand over the ball to snap it.' });
+    this.fbDoSnap();
+  }
+  private fbDoSnap(): void {
+    const f = this.fb;
+    const ball = this.balls.football;
+    const c = this.person(f.ctr);
+    const q = this.person(f.qb);
+    if (!c || !q) return;
+    f.phase = 'snap';
+    f.snapT = 0;
+    f.preT = 0;
+    this.event('snap', f.ctr);
+    if (f.ctr === f.qb) {
+      this.take(f.qb, ball);
+      f.phase = 'live';
+      f.live = true;
+      return;
+    }
+    ball.h = 0;
+    ball.x = c.x;
+    ball.y = c.y;
+    ball.z = 0.7;
+    ball.by = f.ctr;
+    ball.at = this.clock;
+    ball.bounces = 0;
+    const dd = Math.hypot(q.x - c.x, q.y - c.y);
+    const v = launch(ball, { x: q.x, y: q.y, z: 1.15 }, Math.max(0.35, Math.min(0.9, dd / 9)));
+    ball.vx = v.vx;
+    ball.vy = v.vy;
+    ball.vz = v.vz;
+  }
+
+  /** The kick on 4th down: K is a field goal try, J a punt. */
+  private fbKick(id: number, type: 'punt' | 'fg'): void {
+    const f = this.fb;
+    if (f.phase !== 'pre' || id !== f.qb || f.down < 4 || this.team(id, 'football') !== f.poss) return;
+    const d = dirOf(f.poss);
+    const spot = f.los.x - d * 7;
+    const ball = this.balls.football;
+    this.put(ball, spot, f.los.y);
+    ball.z = 0.35;
+    ball.by = id;
+    ball.at = this.clock;
+    let aim: { x: number; y: number; z: number };
+    let t: number;
+    if (type === 'fg') {
+      const post = GOALPOST[f.poss];
+      const dist = Math.abs(post.x - spot);
+      const err = 0.3 + 0.05 * dist;
+      aim = { x: post.x, y: post.y + this.gauss(err), z: 5 + this.gauss(0.5) - Math.max(0, dist - 48) * 0.45 };
+      t = Math.max(0.9, Math.min(3, dist / 17));
+      this.say(`${this.nameOf(id)} lines up a ${Math.round(dist * 1.09)}-yard field goal...`, 'football');
+    } else {
+      aim = { x: spot + d * (28 + this.gauss(5)), y: f.los.y + this.gauss(3), z: 0.3 };
+      t = 1.9;
+      this.say(`${this.nameOf(id)} punts!`, 'football');
+    }
+    const v = launch(ball, aim, t);
+    ball.vx = v.vx;
+    ball.vy = v.vy;
+    ball.vz = v.vz;
+    f.phase = 'kick';
+    f.kick = { type, team: f.poss, spot, prevX: spot, t: 0 };
+    this.event('throw', id, { k: 'football', kick: 1 });
+  }
+
+  private doDive(id: number): void {
+    if (!this.inPlay('football') || this.team(id, 'football') === null || !this.cool(`dv${id}`, DIVE.cool)) return;
+    this.dives.set(id, { until: this.clock + DIVE.time + 0.1, hit: false });
+    const b = this.bots.find((x) => x.id === id);
+    if (b) (b.dive = DIVE.time), (b.lie = 0);
+    this.event('dive', id);
+  }
+  /** Z on defence: knock a pass down, or smack the ball out of a runner's hands. */
+  private doSwat(id: number, p: ParkPerson): void {
+    const f = this.fb;
+    const t = this.team(id, 'football');
+    if (!this.inPlay('football') || t === null || t === f.poss || f.phase !== 'live' || !this.cool(`sw${id}`, 1.2)) return;
+    const ball = this.balls.football;
+    this.event('swat', id);
+    if (ball.h) {
+      const h = this.person(ball.h);
+      if (!h || Math.hypot(h.x - p.x, h.y - p.y) > 1.45) return;
+      if (this.rng() < 0.4) {
+        const was = ball.h;
+        this.release(ball);
+        ball.vx = (this.rng() - 0.5) * 5;
+        ball.vy = (this.rng() - 0.5) * 5;
+        ball.vz = 2.2;
+        ball.by = was;
+        ball.at = this.clock;
+        this.say(`${p.name} smacks the ball out of ${h.name}'s hands! Loose ball!`, 'football');
+        this.event('fumble', id, { from: was });
+      }
+      return;
+    }
+    if (f.air && ball.z > 0.7 && ball.z < 3.4 && Math.hypot(ball.x - p.x, ball.y - p.y) < 2.7 && this.rng() < 0.75) {
+      ball.vx = (this.rng() - 0.5) * 6;
+      ball.vy = (this.rng() - 0.5) * 6;
+      ball.vz = Math.max(ball.vz * 0.2, 1.2);
+      ball.by = id;
+      ball.at = this.clock;
+      this.say(`${p.name} knocks the pass down!`, 'football');
+    }
+  }
+
   private footballTick(dt: number): void {
     const f = this.fb;
     const ball = this.balls.football;
     f.clock -= dt;
     if (f.clock <= 0 || f.a >= FOOT_WIN || f.b >= FOOT_WIN) return void this.finish('football', f.a, f.b);
+    for (const [id, dv] of this.dives) if (dv.until < this.clock) this.dives.delete(id);
+    if (f.phase === 'dead') {
+      if (f.cool <= 0) this.fbSetup();
+      return;
+    }
+    if (f.phase === 'pre') return void this.fbPre(dt);
+    if (f.phase === 'snap') {
+      f.snapT += dt;
+      if (!ball.h && f.snapT > 2.4) (f.phase = 'live'), (f.live = true);
+      return;
+    }
+    if (f.phase === 'kick') return void this.fbKickTick(dt);
+    // a live play
     if (ball.h) {
       const holder = this.person(ball.h);
       const t = this.team(ball.h, 'football');
       if (!t || !holder) return;
-      if (f.try && ((t === 'A' && holder.x > FOOT.goalRed) || (t === 'B' && holder.x < FOOT.goalBlue))) return void this.conversion(ball.h, t);
       if ((t === 'A' && holder.x > FOOT.goalRed) || (t === 'B' && holder.x < FOOT.goalBlue)) return void this.touchdown(ball.h, t);
-      if ((t === 'A' && holder.x < FOOT.goalBlue) || (t === 'B' && holder.x > FOOT.goalRed)) {
-        const scoring = other(t); if (scoring === 'A') f.a += 2; else f.b += 2;
-        this.say(`SAFETY! ${TEAM_NAME[scoring]} score 2 points.`, 'football'); this.event('score', ball.h, { sport: 'football', team: scoring, pts: 2, safety: 1 });
-        this.say(`${TEAM_NAME[scoring]} receive the safety free kick.`, 'football'); this.kickoff(scoring); return;
-      }
       if (holder.y < FOOT.y0 || holder.y > FOOT.y1 || holder.x < FOOT.x0 || holder.x > FOOT.x1) return void this.endDown(ball, holder, 'steps out of bounds');
-      // Football tackles are explicit: a defender must press Z. Merely touching the carrier does not end the play.
+      for (const [id, ot] of this.roster.football) {
+        if (ot === t) continue;
+        const o = this.person(id);
+        if (!o) continue;
+        const reach = this.dives.has(id) ? 1.25 : 0.95;
+        if (Math.hypot(o.x - holder.x, o.y - holder.y) < reach) return void this.endDown(ball, holder, this.dives.has(id) ? `is brought down by ${o.name}'s dive` : `is tagged by ${o.name}`);
+      }
     } else if (f.air && (ball.bounces > 0 || resting(ball))) {
       f.air = false;
-      if (f.kickoff) {
-        f.kickoff=false; f.air=false;
-        const touchback=(f.poss==='A' && ball.x<FOOT.goalBlue)||(f.poss==='B' && ball.x>FOOT.goalRed);
-        const x=touchback?(f.poss==='A'?FOOT.x0+10:FOOT.x1-10):Math.max(FOOT.x0+1,Math.min(FOOT.x1-1,ball.x));
-        f.los={x,y:FOOT_MID.y}; f.fd=x+(f.poss==='A'?12:-12); this.put(ball,x,FOOT_MID.y);
-        this.say(touchback?`Touchback. ${TEAM_NAME[f.poss]} start at the 20-yard line.`:`Kickoff returned. ${TEAM_NAME[f.poss]} start at the ${Math.round(Math.abs(x-(f.poss==='A'?FOOT.goalBlue:FOOT.goalRed)))}-yard line.`, 'football');
-      } else if (f.punt) {
-        f.punt = false; f.poss = other(f.poss); f.down = 1;
-        const touchback = (f.poss === 'A' && ball.x < FOOT.goalBlue) || (f.poss === 'B' && ball.x > FOOT.goalRed);
-        const x = touchback ? (f.poss === 'A' ? FOOT.x0 + 10 : FOOT.x1 - 10) : Math.max(FOOT.x0 + 1, Math.min(FOOT.x1 - 1, ball.x));
-        f.los = { x, y: FOOT_MID.y }; f.fd = x + (f.poss === 'A' ? 12 : -12); this.put(ball, x, FOOT_MID.y);
-        this.say(touchback ? `Touchback. ${TEAM_NAME[f.poss]} ball at the 20.` : `Punt downed. ${TEAM_NAME[f.poss]} take over at the spot.`, 'football');
-      } else { this.say('Incomplete pass.', 'football'); this.endDown(ball, { id: 0, name: '', x: f.los.x, y: f.los.y }, null); }
+      this.say('Incomplete pass.', 'football');
+      return void this.endDown(ball, { id: 0, name: '', x: f.los.x, y: f.los.y }, null);
+    }
+    // diving at a player who does not have the ball is pass interference, whatever the play
+    for (const [id, dv] of this.dives) {
+      if (dv.hit || this.team(id, 'football') === f.poss) continue;
+      const p = this.person(id);
+      if (!p) continue;
+      for (const [oid, ot] of this.roster.football) {
+        if (ot !== f.poss || oid === ball.h) continue;
+        const o = this.person(oid);
+        if (!o || Math.hypot(o.x - p.x, o.y - p.y) > 1.05) continue;
+        dv.hit = true;
+        return void this.fbPenalty(`Pass interference on ${p.name}! Automatic first down.`, o.x);
+      }
     }
   }
-  private kickoff(receiving: Team): void {
-    const f=this.fb, ball=this.balls.football; f.poss=receiving; f.down=1; f.live=false; f.air=true; f.punt=false; f.kickoff=true; f.try=false; f.snapper=0;
-    f.los={...FOOT_MID}; f.fd=FOOT_MID.x+(receiving==='A'?12:-12);
-    ball.h=0; ball.x=FOOT_MID.x; ball.y=FOOT_MID.y; ball.z=1.5; ball.by=0; ball.at=this.clock; ball.bounces=0;
-    const target={x:receiving==='A'?FOOT.x0+7:FOOT.x1-7,y:FOOT_MID.y,z:.16}; const v=launch(ball,target,2.0); ball.vx=v.vx; ball.vy=v.vy; ball.vz=v.vz;
+
+  /** Before the snap: keep everybody onside, run the play clock, and let the bots line up and hike. */
+  private fbPre(dt: number): void {
+    const f = this.fb;
+    f.preT += dt;
+    const ids = this.fbIds(f.poss);
+    if (!ids.includes(f.qb) || !ids.includes(f.ctr)) {
+      f.qb = ids[0] ?? 0;
+      f.ctr = ids[1] ?? ids[0] ?? 0;
+    }
+    for (const [id, t] of this.roster.football) {
+      const p = this.person(id);
+      if (!p) continue;
+      const ok = fbLegal(f.poss, f.los.x, t === f.poss, p.x, p.y);
+      if (Math.abs(ok.x - p.x) < 0.05) continue;
+      const bot = this.bots.find((b) => b.id === id);
+      if (bot) (bot.x = ok.x), (bot.y = ok.y);
+      else if (this.cool(`pl${id}`, 0.25)) this.send(id, { type: 'pkEv', e: 'place', id, x: r2(ok.x), y: r2(ok.y) });
+    }
+    if (f.preT > 25) {
+      f.los.x -= dirOf(f.poss) * 3;
+      f.fd -= dirOf(f.poss) * 3;
+      f.preT = 0;
+      this.put(this.balls.football, f.los.x, f.los.y);
+      this.say('Delay of game: five yards back.', 'football');
+    }
+    if (f.hike && !this.bots.find((b) => b.id === f.ctr && (b.lie ?? 0) > 0)) {
+      const c = this.person(f.ctr);
+      const ball = this.balls.football;
+      if (c && Math.hypot(c.x - ball.x, c.y - ball.y) < 1.6) this.fbDoSnap();
+    }
   }
+
+  private fbKickTick(dt: number): void {
+    const f = this.fb;
+    const k = f.kick;
+    const ball = this.balls.football;
+    if (!k) return void this.fbSetupAfter(null);
+    k.t += dt;
+    if (k.type === 'fg') {
+      const post = GOALPOST[k.team];
+      const crossed = (k.prevX - post.x) * (ball.x - post.x) <= 0 && k.prevX !== ball.x;
+      if (crossed) {
+        const good = ball.z > CROSSBAR + 0.1 && Math.abs(ball.y - post.y) < POST_HALF;
+        return void this.fbFieldGoal(k.team, good, k.spot);
+      }
+      k.prevX = ball.x;
+      if (ball.bounces > 0 || resting(ball) || k.t > 6) this.fbFieldGoal(k.team, false, k.spot);
+      return;
+    }
+    // a punt: the receiving team catches it (see onCatch), otherwise it is downed where it stops
+    const rx = ball.x, ry = ball.y;
+    const out = ry < FOOT.y0 || ry > FOOT.y1 || rx < FOOT.x0 || rx > FOOT.x1;
+    if (out || (resting(ball) && ball.bounces > 0) || k.t > 8) {
+      const r = other(k.team);
+      const d = dirOf(r);
+      const deep = rx < FOOT.x0 || rx > FOOT.x1 || (k.team === 'A' ? rx > FOOT.goalRed : rx < FOOT.goalBlue);
+      f.poss = r;
+      f.down = 1;
+      f.los = { x: Math.max(FOOT.x0 + 2, Math.min(FOOT.x1 - 2, rx)), y: Math.max(FOOT.y0 + 1, Math.min(FOOT.y1 - 1, ry)) };
+      if (deep) f.los = { x: k.team === 'A' ? FOOT.goalRed - 16 : FOOT.goalBlue + 16, y: FOOT_MID.y };
+      f.fd = f.los.x + d * 12;
+      this.say(deep ? `Touchback. ${TEAM_NAME[r]} ball at their own 16.` : `The punt is downed. ${TEAM_NAME[r]} ball.`, 'football');
+      this.fbSetupAfter(null);
+    }
+  }
+  private fbPuntCaught(id: number, t: Team, b: Ball): void {
+    const f = this.fb;
+    f.poss = t;
+    f.down = 1;
+    f.los = { x: r2(Math.max(FOOT.x0 + 1, Math.min(FOOT.x1 - 1, b.x))), y: r2(Math.max(FOOT.y0 + 1, Math.min(FOOT.y1 - 1, b.y))) };
+    f.fd = f.los.x + dirOf(t) * 12;
+    f.phase = 'live';
+    f.live = true;
+    f.kick = null;
+    this.say(`${this.nameOf(id)} fields the punt and runs it back!`, 'football');
+  }
+  private fbFieldGoal(team: Team, good: boolean, spot: number): void {
+    const f = this.fb;
+    const ball = this.balls.football;
+    f.kick = null;
+    if (good) {
+      if (team === 'A') f.a += 3;
+      else f.b += 3;
+      this.say(`FIELD GOAL IS GOOD! ${TEAM_NAME[team]} +3. Red ${f.a}, Blue ${f.b}.`, 'football');
+      this.event('score', this.fb.qb, { sport: 'football', team, pts: 3, fg: 1 });
+      this.fbRestart(other(team));
+    } else {
+      this.say('The kick is no good.', 'football');
+      f.poss = other(team);
+      f.down = 1;
+      f.los = { x: Math.max(FOOT.x0 + 2, Math.min(FOOT.x1 - 2, spot)), y: f.los.y };
+      f.fd = f.los.x + dirOf(f.poss) * 12;
+      this.event('miss', f.qb);
+      this.fbSetupAfter(ball);
+    }
+  }
+  /** After a score: the other team starts from its own end. */
+  private fbRestart(t: Team): void {
+    const f = this.fb;
+    f.poss = t;
+    f.down = 1;
+    f.los = { x: t === 'A' ? -46 : -32, y: FOOT_MID.y };
+    f.fd = f.los.x + dirOf(t) * 12;
+    this.fbSetupAfter(null);
+  }
+  /** The ball is dead: a pause, then line up (fbSetup) from f.los with whoever has `f.poss`. */
+  private fbSetupAfter(_ball: Ball | null): void {
+    const f = this.fb;
+    f.phase = 'dead';
+    f.live = false;
+    f.air = false;
+    f.kick = null;
+    f.cool = Math.max(f.cool, 1.8);
+    this.put(this.balls.football, f.los.x, f.los.y);
+  }
+  private fbPenalty(text: string, x: number): void {
+    const f = this.fb;
+    const d = dirOf(f.poss);
+    const spot = d > 0 ? Math.max(f.los.x, Math.min(x, FOOT.goalRed - 0.5)) : Math.min(f.los.x, Math.max(x, FOOT.goalBlue + 0.5));
+    f.down = 1;
+    f.los = { x: r2(spot), y: f.los.y };
+    f.fd = f.los.x + d * 12;
+    this.say(text, 'football');
+    this.event('down', 0, { pen: 1 });
+    this.fbSetupAfter(null);
+  }
+
   private touchdown(id: number, t: Team): void {
     const f = this.fb;
     const p = this.person(id)!;
@@ -652,46 +1012,14 @@ export class ParkSim {
     this.say(`TOUCHDOWN! ${p.name} scores for ${TEAM_NAME[t]}. Red ${f.a}, Blue ${f.b}.`, 'football');
     this.event('score', id, { sport: 'football', team: t, pts: 6 });
     if (f.a >= FOOT_WIN || f.b >= FOOT_WIN) return;
-    f.try = true; f.poss = t; f.down = 1; f.live = false; f.air = false; f.punt = false; f.kickoff = false;
-    f.los = { x: t === 'A' ? FOOT.goalRed - 2 : FOOT.goalBlue + 2, y: FOOT_MID.y };
-    f.fd = f.los.x + (t === 'A' ? 12 : -12); this.put(this.balls.football, f.los.x, f.los.y);
-    this.say('Choose the two-point conversion: carry or pass into the end zone. Z to dive.', 'football');
-  }
-  private conversion(id: number, t: Team): void {
-    const f = this.fb; const p = this.person(id); if (!p) return;
-    if (t === 'A') f.a += 2; else f.b += 2;
-    this.say(`TWO-POINT CONVERSION! ${p.name} scores. Red ${f.a}, Blue ${f.b}.`, 'football');
-    this.event('score', id, { sport: 'football', team: t, pts: 2, conversion: 1 });
-    this.kickoff(other(t));
-  }
-  private fieldGoal(id: number, p: ParkPerson): void {
-    const f=this.fb, ball=this.balls.football, team=this.team(id,'football');
-    if (f.st!=='play' || !f.live || !team || team!==f.poss || ball.h!==id) return;
-    const goal=team==='A'?FOOT.goalRed:FOOT.goalBlue, distance=Math.abs(goal-p.x)+8;
-    if (distance>38) { this.say('Field goal out of range. Try a punt instead.','football'); return; }
-    const chance=Math.max(.18,.92-distance/48); const good=this.rng()<chance;
-    ball.h=0; f.live=false; f.air=false; f.punt=false;
-    f.poss=other(team); f.down=1; f.try=false;
-    if (good) { if(team==='A')f.a+=3;else f.b+=3; this.say(`FIELD GOAL! ${TEAM_NAME[team]} add 3 points.`, 'football'); this.event('score',id,{sport:'football',team,pts:3,fieldGoal:1}); this.kickoff(other(team)); }
-    else { this.say('Field goal is no good! Turnover on downs.','football'); f.los={x:p.x,y:p.y}; f.fd=f.los.x+(f.poss==='A'?12:-12); this.put(ball,f.los.x,f.los.y); }
-  }
-  private punt(id: number, p: ParkPerson): void {
-    const f=this.fb, ball=this.balls.football, team=this.team(id,'football');
-    if(f.st!=='play'||!f.live||!team||team!==f.poss||ball.h!==id)return;
-    const dir=team==='A'?1:-1, hand={x:p.x+Math.cos(p.yaw)*.35,y:p.y+Math.sin(p.yaw)*.35,z:1.5};
-    ball.h=0;ball.x=hand.x;ball.y=hand.y;ball.z=hand.z;ball.by=id;ball.at=this.clock;ball.bounces=0;
-    const v=launch(hand,{x:hand.x+dir*30,y:FOOT_MID.y,z:.2},2.1);ball.vx=v.vx;ball.vy=v.vy;ball.vz=v.vz;
-    f.air=true;f.punt=true;f.live=false;this.say(`${p.name} punts the ball!`, 'football');this.event('punt',id,{sport:'football'});
+    f.cool = 1.5;
+    this.fbRestart(other(t));
   }
   private endDown(ball: Ball, at: { id: number; name: string; x: number; y: number }, why: string | null): void {
     const f = this.fb;
-    if (f.try) { const scoring=f.poss; f.try=false; f.poss=other(scoring); f.down=1; f.live=false; f.air=false; f.los={...FOOT_MID}; f.fd=FOOT_MID.x+(f.poss==='A'?12:-12); this.put(ball,FOOT_MID.x,FOOT_MID.y); this.say('Conversion stopped. The other team takes over at midfield.','football'); return; }
-    const dir = f.poss === 'A' ? 1 : -1;
+    const dir = dirOf(f.poss);
     const x = Math.max(FOOT.x0 + 0.5, Math.min(FOOT.x1 - 0.5, at.x));
     const y = Math.max(FOOT.y0 + 0.5, Math.min(FOOT.y1 - 0.5, at.y));
-    f.live = false;
-    f.air = false;
-    f.snapper = 0;
     f.cool = 1.5;
     let text = why && at.name ? `${at.name} ${why}.` : '';
     if (dir * (x - f.fd) >= 0) {
@@ -701,13 +1029,13 @@ export class ParkSim {
     } else if (++f.down > 4) {
       f.poss = other(f.poss);
       f.down = 1;
-      f.fd = x + (f.poss === 'A' ? 12 : -12);
+      f.fd = x + dirOf(f.poss) * 12;
       text += ' Turnover on downs.';
     }
     f.los = { x, y };
-    this.put(ball, x, y);
     this.say(`${text} ${TEAM_NAME[f.poss]} ball, down ${f.down}.`.trim(), 'football');
     this.event('down', at.id);
+    this.fbSetupAfter(ball);
   }
 
   // ------------------------------------------------------------------ baseball
@@ -800,9 +1128,9 @@ export class ParkSim {
     if (bb.phase === 'wait' && !bb.batter) this.bbRoles();
     if (bb.phase === 'pitch' && !ball.h) {
       const crossed = ball.y <= DIA.hy + 0.3;
-      if (bb.swingT > 0 && Math.abs(ball.x - DIA.hx) < 1.1 && Math.abs(ball.y - (DIA.hy + 0.3)) < 1.3 && ball.z > 0.2 && ball.z < 1.95 && !bb.swung) {
+      if (crossed && bb.swingT > 0 && Math.abs(ball.x - DIA.hx) < 1.1 * BATS[this.swingBat].sweet && ball.z > 0.2 && ball.z < 1.95 && !bb.swung) {
         bb.swung = true;
-        this.hit(bb.batter, ball);
+        this.hit(bb.batter, ball, Math.max(-1, Math.min(1, (this.swingAt + 0.25 - this.clock) / 0.3)));
       } else if (crossed && !bb.swung) {
         const strike = Math.abs(ball.x - DIA.hx) <= 0.6 && ball.z >= 0.3 && ball.z <= 1.4;
         bb.swung = true; // judged once
@@ -850,15 +1178,20 @@ export class ParkSim {
     if (this.bb.st === 'play') this.bbNextBatter();
   }
   /** Send the ball off the bat. Where it goes depends on when and where it met the bat. */
-  private bat(id: number, ball: Ball): void {
+  /** The batter's choice for the swing in progress: 1 pulls the ball (to third), -1 goes the other way, 0 up the middle. */
+  private swingSide = 0;
+  /** The bat the batter reports (a tier from the sports store). Power and the sweet spot scale with it. */
+  private swingBat = 0;
+  private swingAt = -9;
+  /** timing: +1 very early .. -1 very late (the bat is at its fastest 0.25 s after the swing starts). */
+  private bat(id: number, ball: Ball, when?: number): void {
     const dy = ball.y - (DIA.hy + 0.3);
     const dx = ball.x - DIA.hx;
-    const timing = Math.max(-1, Math.min(1, dy / 0.9));
-    const style = (this.bb as Baseball & { swingStyle?: string }).swingStyle ?? 'normal';
-    const timingQuality = 1 - Math.min(1, Math.abs(timing));
-    const baseAngle = Math.PI / 2 + (style === 'pull' ? -0.48 : style === 'opposite' ? 0.48 : 0);
-    const ang = baseAngle + timing * 0.38 - dx * 0.18 + this.gauss(0.07);
-    const sp = 9 + 17 * timingQuality * (1 - Math.min(1, Math.abs(dx) / 1.1)) + this.rng() * 2;
+    const timing = when ?? Math.max(-1, Math.min(1, dy / 0.9));
+    // early swings pull the ball, late ones go the other way; the batter can lean into either. Bad timing or contact takes the power off.
+    const ang = Math.PI / 2 + timing * 0.6 + this.swingSide * 0.5 - dx * 0.25 + this.gauss(0.1);
+    const q = (1 - Math.abs(timing)) * (1 - 0.6 * Math.min(1, Math.abs(dx) / 1.1));
+    const sp = (8 + 15 * q * q + this.rng() * 2) * BATS[this.swingBat].power;
     const elev = Math.max(0.05, 0.05 + ((ball.z - 0.3) / 1.4) * 0.85 + this.gauss(0.1));
     ball.vx = Math.cos(ang) * Math.cos(elev) * sp;
     ball.vy = Math.sin(ang) * Math.cos(elev) * sp;
@@ -867,9 +1200,9 @@ export class ParkSim {
     ball.at = this.clock;
     ball.bounces = 0;
   }
-  private hit(id: number, ball: Ball): void {
+  private hit(id: number, ball: Ball, when?: number): void {
     const bb = this.bb;
-    this.bat(id, ball);
+    this.bat(id, ball, when);
     bb.phase = 'live';
     bb.flight = 'air';
     bb.liveT = 0;
@@ -944,8 +1277,9 @@ export class ParkSim {
         }
     }
     // the play is over when the ball is back with the pitcher and nobody is running, or after a long while
-    const pp = this.person(bb.pitcher);
-    const back = !!pp && ball.h === bb.pitcher && Math.hypot(pp.x - MOUND.x, pp.y - MOUND.y) < 3.2;
+    const holder = ball.h ? this.person(ball.h) : null;
+    const back = !!holder && this.team(ball.h, 'baseball') === (bb.top ? 'B' : 'A') && Math.hypot(holder.x - MOUND.x, holder.y - MOUND.y) < 3.2;
+    if (back) bb.pitcher = ball.h;
     if ((back && bb.liveT > 2) || bb.liveT > 45) this.bbEndPlay();
   }
 
@@ -958,8 +1292,14 @@ export class ParkSim {
     return { x: b.x + b.vx * t * 0.93, y: b.y + b.vy * t * 0.93, t };
   }
   private botsTick(dt: number): void {
-    const humans = [...this.members].map((id) => this.who(id)).filter((p): p is ParkPerson => !!p);
-    for (const bot of this.bots) {
+    const friends = this.bots.filter((b) => !b.sport);
+    for (const bot of friends) {
+      const humans: ParkPerson[] = [...this.members].filter((id) => this.withOf(bot).has(id)).map((id) => this.who(id)).filter((p): p is ParkPerson => !!p);
+      const mate = friends.find((o) => o !== bot);
+      // Sam and Dave also play catch with each other when someone is playing with either of them
+      const anyHuman = friends.some((f) => [...this.members].some((id) => this.withOf(f).has(id)));
+      if (mate && anyHuman && humans.length === 0) humans.push(mate as unknown as ParkPerson);
+      else if (mate && humans.length && this.balls.catch.h === bot.id && bot.aim % 2 === 1) humans.splice(0, humans.length, mate as unknown as ParkPerson);
       const ball = this.balls.catch;
       const goTo = (x: number, y: number, speed: number): number => {
         const dx = x - bot.x, dy = y - bot.y;
@@ -974,9 +1314,13 @@ export class ParkSim {
       };
       const face = (x: number, y: number): void => void (bot.yaw = Math.atan2(y - bot.y, x - bot.x));
       bot.wait -= dt;
-      const willing = humans.filter((h) => this.samPlayers.has(h.id));
-      if (!willing.length) { goTo(bot.home.x, bot.home.y, 2.4); continue; }
-      const nearest = willing.reduce((a, b) => (Math.hypot(a.x - bot.x, a.y - bot.y) < Math.hypot(b.x - bot.x, b.y - bot.y) ? a : b));
+      if (!humans.length) {
+        // nobody wants to play: put the ball down and go back to his spot
+        if (ball.h === bot.id) this.release(ball);
+        if (Math.hypot(bot.home.x - bot.x, bot.home.y - bot.y) > 1) goTo(bot.home.x, bot.home.y, 2.4);
+        continue;
+      }
+      const nearest = humans.reduce((a, b) => (Math.hypot(a.x - bot.x, a.y - bot.y) < Math.hypot(b.x - bot.x, b.y - bot.y) ? a : b));
       if (ball.h === bot.id) {
         // throw it back to the nearest person, once there is a good gap between us
         const d = Math.hypot(nearest.x - bot.x, nearest.y - bot.y);
@@ -984,6 +1328,7 @@ export class ParkSim {
         else face(nearest.x, nearest.y);
         if (d >= 8 && bot.wait <= 0) {
           bot.wait = 0.8;
+          bot.aim += 1;
           const lead = 0.5;
           this.act(bot.id, bot, { a: 'act', power: 0.5, tx: nearest.x + (Math.cos(nearest.yaw) * (nearest.x === bot.x ? 0 : 0) + 0) * lead, ty: nearest.y });
           bot.wait = 2.2;
@@ -1013,42 +1358,315 @@ export class ParkSim {
     }
   }
 
-  /** Lightweight computer teammates: run routes, pursue loose balls, and contest nearby carriers. */
-  private sportBotsTick(dt: number): void {
-    const move = (b: Bot, x: number, y: number, speed = 3.5): void => {
-      const dx = x - b.x, dy = y - b.y, d = Math.hypot(dx, dy);
-      if (d > 0.12) { const k = Math.min(1, speed * dt / d); b.x += dx * k; b.y += dy * k; b.yaw = Math.atan2(dy, dx); }
-    };
-    for (const b of this.sportBots) {
-      const sport = SPORTS.find((s) => this.roster[s].has(b.id)); if (!sport || this.stage(sport) !== 'play') continue;
-      const team = this.team(b.id, sport)!; const ball = this.ballOf(sport); const holder = ball.h ? this.person(ball.h) : null;
-      if (sport === 'football') {
-        if (ball.h === b.id) {
-          const dir = team === 'A' ? 1 : -1; move(b, b.x + dir * 8, b.y + (this.rng() - .5) * 2, 4.5);
-          if (Math.abs(b.x - (team === 'A' ? FOOT.goalRed : FOOT.goalBlue)) < 3) this.touchdown(b.id, team);
-        } else if (holder && this.team(holder.id, sport) === team) {
-          const dir = team === 'A' ? 1 : -1; move(b, holder.x + dir * (3 + Math.abs(b.id % 3)), holder.y + (b.id % 2 ? 3 : -3), 3.7);
-        } else if (holder) move(b, holder.x, holder.y, 4.2);
-        else move(b, this.fb.los.x + (team === 'A' ? 2 : -2), this.fb.los.y + (b.id % 3 - 1) * 3, 3.0);
-      } else if (sport === 'basket') {
-        if (ball.h === b.id) {
-          const hoop = HOOPS[team]; const d = Math.hypot(hoop.x - b.x, hoop.y - b.y);
-          if (d < 13 && this.cool(`botshot${b.id}`, 2.2)) { this.take(b.id, ball); this.act(b.id, b, { mode: 'shoot', power: .55, tx: hoop.x, ty: hoop.y }); }
-          else move(b, hoop.x - (team === 'A' ? 2 : -2), hoop.y, 3.2);
-        } else if (holder && this.team(holder.id, sport) !== team) move(b, holder.x, holder.y, 4.0);
-        else move(b, team === 'A' ? COURT.x0 + 4 : COURT.x1 - 4, COURT_C.y + (b.id % 3 - 1) * 3, 3.0);
-      } else {
-        if (this.bb.st === 'play' && this.bb.pitcher === b.id && this.bb.phase === 'wait') {
-          move(b, MOUND.x, MOUND.y, 3.8);
-          if (ball.h === b.id && this.cool(`botpitch${b.id}`, 1.0)) this.pitch(b.id, ball, { x: b.x, y: b.y, z: 1.5 }, .55);
-        } else if (this.bb.st === 'play' && this.bb.batter === b.id && this.bb.phase === 'pitch') {
-          if (ball.y > DIA.hy + 2.2 && ball.y < DIA.hy + 8 && Math.abs(ball.x-DIA.hx)<2.2) this.bb.swingT = .45;
-          move(b, BATTER_BOX.x, BATTER_BOX.y, 1.8);
-        } else if (this.bb.runners.some((r) => r.id === b.id)) {
-          const runner=this.bb.runners.find((r)=>r.id===b.id)!; const base=BASES[Math.min(3,runner.last)]; move(b,base.x,base.y,4.0);
-        } else if (this.bb.phase === 'live' && !ball.h) move(b, ball.x, ball.y, 4.2);
-        else move(b, b.home.x, b.home.y, 2.5);
+
+  // ------------------------------------------------------------------ team bots: football
+  private botMove(b: Bot, x: number, y: number, speed: number, dt: number): number {
+    const dx = x - b.x, dy = y - b.y;
+    const d = Math.hypot(dx, dy);
+    if ((b.lie ?? 0) > 0) return d;
+    if ((b.dive ?? 0) > 0) {
+      b.x += Math.cos(b.yaw) * DIVE.speed * dt;
+      b.y += Math.sin(b.yaw) * DIVE.speed * dt;
+      return d;
+    }
+    if (d > 0.12) {
+      const k = Math.min(1, (speed * dt) / d);
+      b.x += dx * k;
+      b.y += dy * k;
+      b.yaw = Math.atan2(dy, dx);
+    }
+    b.x = Math.max(PARK.x0 + 1, Math.min(PARK.x1 - 1, b.x));
+    b.y = Math.max(PARK.y0 + 1, Math.min(PARK.y1 - 1, b.y));
+    return d;
+  }
+  /** Bots on a baseball team: the pitcher pitches (after giving a human a few seconds to take the mound), the batter swings, runners run, fielders chase and tag. */
+  private botWait = 0;
+  private bbBots(dt: number): void {
+    const bb = this.bb;
+    if (bb.st !== 'play') return;
+    const bots = this.bots.filter((b) => b.sport === 'baseball');
+    if (!bots.length) return;
+    const ball = this.balls.baseball;
+    const batTeam: Team = bb.top ? 'A' : 'B';
+    const fieldTeam = other(batTeam);
+    const idle = [
+      { x: MOUND.x, y: MOUND.y }, { x: BASES[0].x + 1.5, y: BASES[0].y + 2 }, { x: BASES[1].x, y: BASES[1].y + 2.5 },
+      { x: BASES[2].x - 1.5, y: BASES[2].y + 2 }, { x: DIA.hx + 4, y: DIA.hy + 26 },
+    ];
+    const fielders = bots.filter((b) => b.team === fieldTeam);
+    this.botWait = bb.phase === 'wait' ? this.botWait + dt : 0;
+    const humansAtMound = this.idsOf(fieldTeam).some((i) => i > 0 && (() => { const p = this.person(i); return !!p && Math.hypot(p.x - MOUND.x, p.y - MOUND.y) < 4; })());
+    const holder = ball.h ? this.person(ball.h) : null;
+    // the fielder who goes after the ball
+    let chaser: Bot | null = null;
+    if (!ball.h || (holder && ball.h < 0 && !fielders.some((f) => f.id === ball.h))) {
+      const tgt = ball.z > 0.4 || Math.hypot(ball.vx, ball.vy) > 1.5 ? this.landing(ball) : { x: ball.x, y: ball.y };
+      let bd = 1e9;
+      for (const f of fielders) {
+        const d = Math.hypot(f.x - tgt.x, f.y - tgt.y);
+        if (d < bd) (bd = d), (chaser = f);
       }
+      if (bb.phase === 'live' && chaser && bb.liveT > 1.1) this.botMove(chaser, tgt.x, tgt.y, 3.5, dt);
+    }
+    fielders.forEach((f, i) => {
+      if (f === chaser && bb.phase === 'live') return;
+      const spot = idle[i % idle.length];
+      if (ball.h === f.id) {
+        if (bb.phase === 'wait') {
+          // the pitcher: wait on the mound, pitch after a pause
+          if (Math.hypot(f.x - MOUND.x, f.y - MOUND.y) > 1) return void this.botMove(f, MOUND.x, MOUND.y, 4, dt);
+          f.yaw = Math.atan2(DIA.hy - f.y, DIA.hx - f.x);
+          const batter = this.person(bb.batter);
+          const ready = batter && Math.hypot(batter.x - BATTER_BOX.x, batter.y - BATTER_BOX.y) < 3;
+          if (this.botWait > 2.2 && ready && !humansAtMound) {
+            this.act(f.id, f, { a: 'act', power: 0.25 + this.rng() * 0.2, px: (this.rng() - 0.5) * 1.5, pz: 0.25 + this.rng() * 0.6 });
+            this.botWait = 0;
+          }
+          return;
+        }
+        // in play: go and stand on the base a forced runner is heading for, or tag the nearest runner; otherwise take it back to the mound
+        const run = bb.runners.filter((r) => r.last < 4);
+        const forced = run.filter((r) => r.forced).sort((a, b) => b.last - a.last)[0];
+        if (forced) return void this.botMove(f, BASES[Math.min(3, forced.last)].x, BASES[Math.min(3, forced.last)].y, 3.2, dt);
+        const loose = run.map((r) => ({ r, p: this.person(r.id) })).filter((o) => o.p && !(o.r.last > 0 && Math.hypot(o.p.x - BASES[o.r.last - 1].x, o.p.y - BASES[o.r.last - 1].y) < 1.4));
+        if (loose.length) {
+          const o = loose[0].p!;
+          return void this.botMove(f, o.x, o.y, 3.3, dt);
+        }
+        return void this.botMove(f, MOUND.x, MOUND.y, 4, dt);
+      }
+      if (bb.phase === 'wait' && i === 0 && !ball.h && !humansAtMound) return void this.botMove(f, ball.x, ball.y, 4.5, dt);
+      if (Math.hypot(f.x - spot.x, f.y - spot.y) > 1.2) this.botMove(f, spot.x, spot.y, 4, dt);
+    });
+    // batting side: the batter steps in and swings, runners run, the rest wait beside the plate
+    for (const b of bots.filter((x) => x.team === batTeam)) {
+      const run = bb.runners.find((r) => r.id === b.id);
+      if (run && bb.phase === 'live') {
+        const nb = BASES[Math.min(3, run.last)];
+        const hold = !run.forced && run.last > 0 && fielders.some((f) => ball.h === f.id && Math.hypot(f.x - nb.x, f.y - nb.y) < 9);
+        if (!hold && run.last < 4) this.botMove(b, nb.x, nb.y, 4.4, dt);
+        continue;
+      }
+      if (bb.batter === b.id && !run) {
+        if (Math.hypot(b.x - BATTER_BOX.x, b.y - BATTER_BOX.y) > 0.6) this.botMove(b, BATTER_BOX.x, BATTER_BOX.y, 4, dt);
+        else {
+          b.yaw = Math.PI / 2;
+          if (bb.phase === 'pitch' && !bb.swung && !ball.h && ball.vy < -1) {
+            const eta = (ball.y - (DIA.hy + 0.3)) / -ball.vy;
+            if (eta < 0.27 && eta > 0.05) this.swing(b.id, b, this.rng() < 0.3 ? 1 : this.rng() < 0.2 ? -1 : 0);
+          }
+        }
+        continue;
+      }
+      if (!run) {
+        const home = { x: DIA.hx + 5 + (b.id % 3), y: DIA.hy - 3 };
+        if (Math.hypot(b.x - home.x, b.y - home.y) > 1.2) this.botMove(b, home.x, home.y, 3.5, dt);
+      }
+    }
+  }
+  /** Bots on a basketball team: the ball carrier drives and shoots (with a jump shot when guarded), the rest spread out, or defend, steal and jump to block. */
+  private bkBots(dt: number): void {
+    const bk = this.bk;
+    if (bk.st !== 'play') return;
+    const bots = this.bots.filter((b) => b.sport === 'basket');
+    if (!bots.length) return;
+    const ball = this.balls.basket;
+    const ids = (t: Team) => [...this.roster.basket].filter(([, x]) => x === t).map(([i]) => i);
+    const carrier = ball.h ? this.person(ball.h) : null;
+    const ct = ball.h ? this.team(ball.h, 'basket') : null;
+    // who goes for a loose ball: the nearest player of the team allowed to take it
+    let chaser: Bot | null = null;
+    if (!ball.h) {
+      let bd = 1e9;
+      for (const b of bots) {
+        if (bk.restrict && b.team !== bk.restrict) continue;
+        const d = Math.hypot(b.x - ball.x, b.y - ball.y);
+        if (d < bd) (bd = d), (chaser = b);
+      }
+    }
+    bots.forEach((b, i) => {
+      const me = b.team!;
+      const hoop = HOOPS[me];
+      const own = HOOPS[other(me)];
+      if ((b.lie ?? 0) > 0) return;
+      if (b === chaser) return void this.botMove(b, ball.x, ball.y, 4.4, dt);
+      if (ball.h === b.id) {
+        const d = Math.hypot(hoop.x - b.x, hoop.y - b.y);
+        const guarded = ids(other(me)).some((id) => { const o = this.person(id); return !!o && Math.hypot(o.x - b.x, o.y - b.y) < 2; });
+        b.yaw = Math.atan2(hoop.y - b.y, hoop.x - b.x);
+        if (d > 9.5) return void this.botMove(b, hoop.x, hoop.y, 3.6, dt);
+        if (guarded && this.jumpH(b.id) <= 0 && this.cool(`bj${b.id}`, 1.2)) this.doJump(b.id, 1);
+        if (!guarded || this.jumpH(b.id) > 0.3) {
+          if (bk.restrict && bk.restrict !== me) return;
+          this.act(b.id, b, { a: 'act', mode: 'shoot', power: 0.5 + (this.rng() - 0.5) * 0.12 });
+        }
+        return;
+      }
+      if (ct === me) {
+        // support: spread around the hoop outside the lane
+        const a = ((i + 1) / (bots.length + 1)) * Math.PI - Math.PI / 2;
+        const dir = Math.sign((COURT.x0 + COURT.x1) / 2 - hoop.x);
+        const sx = hoop.x + dir * (6.5 * Math.cos(a)), sy = hoop.y + 6.5 * Math.sin(a);
+        if (Math.hypot(b.x - sx, b.y - sy) > 1) this.botMove(b, sx, sy, 3.6, dt);
+      } else if (ct && carrier) {
+        // defence: the nearest bot pressures the ball carrier (steals, jumps at a shot), the rest sit between their man and the hoop
+        const mine = bots.filter((x) => x.team === me).sort((p, q) => Math.hypot(p.x - carrier.x, p.y - carrier.y) - Math.hypot(q.x - carrier.x, q.y - carrier.y));
+        if (mine[0] === b) {
+          this.botMove(b, carrier.x, carrier.y, 3.9, dt);
+          if (Math.hypot(carrier.x - b.x, carrier.y - b.y) < 1.1 && this.rng() < dt * 1.2) this.act(b.id, b, { a: 'act', mode: 'steal' });
+        } else {
+          const gx = (carrier.x + own.x) / 2, gy = (carrier.y + own.y) / 2 + (i % 2 ? 2 : -2);
+          if (Math.hypot(b.x - gx, b.y - gy) > 1) this.botMove(b, gx, gy, 3.4, dt);
+        }
+      } else if (Math.hypot(b.x - (COURT.x0 + COURT.x1) / 2, b.y - 32) > 8) this.botMove(b, (COURT.x0 + COURT.x1) / 2, 32, 3, dt);
+    });
+    // a shot in the air by the other team: the closest bot defender jumps
+    if (!ball.h && ball.z > 1.5 && this.clock - ball.at < 0.6) {
+      const st = this.team(ball.by, 'basket');
+      for (const b of bots) if (st && b.team !== st && Math.hypot(b.x - ball.x, b.y - ball.y) < 2.2 && this.rng() < 0.4) this.doJump(b.id, 1);
+    }
+  }
+  private fbBots(dt: number): void {
+    const f = this.fb;
+    if (f.st !== 'play') return;
+    const bots = this.bots.filter((b) => b.sport === 'football');
+    if (!bots.length) return;
+    const d = dirOf(f.poss);
+    const ball = this.balls.football;
+    const holder = ball.h ? this.person(ball.h) : null;
+    const off = this.fbIds(f.poss);
+    const def = this.fbIds(other(f.poss));
+    const recv = off.filter((i) => i !== f.qb && i !== f.ctr);
+    const at = (id: number): ParkPerson | null => this.person(id);
+    if (f.phase === 'pre' && f.qb < 0 && f.preT > 2.8 && !f.hike && f.ctr < 0) f.hike = true; // an all-bot offence hikes itself (a human centre snaps)
+    for (const b of bots) {
+      const mine = b.team === f.poss;
+      if (f.phase === 'pre') {
+        let tx: number, ty: number;
+        if (mine) {
+          if (b.id === f.ctr) (tx = f.los.x - d * 0.8), (ty = f.los.y);
+          else if (b.id === f.qb) (tx = f.los.x - d * 4.5), (ty = f.los.y);
+          else {
+            const k = recv.indexOf(b.id);
+            (tx = f.los.x - d * 0.8), (ty = f.los.y + (k % 2 ? -1 : 1) * (7 + 3 * Math.floor(k / 2)));
+          }
+        } else {
+          const k = Math.max(0, def.indexOf(b.id));
+          (tx = f.los.x + d * (NEUTRAL + 1 + (k > 0 ? 1.2 : 0))), (ty = f.los.y + [0, -5, 5, -9, 9][k % 5]);
+        }
+        const dd = this.botMove(b, tx, ty, 5.2, dt);
+        if (dd < 0.4) b.yaw = mine ? (d > 0 ? 0 : Math.PI) : d > 0 ? Math.PI : 0;
+        b.aim = 0;
+        b.slot = 0;
+        continue;
+      }
+      if (f.phase === 'kick') {
+        if (f.kick?.type === 'punt' && b.team !== f.kick.team) {
+          const l = this.landing(ball);
+          this.botMove(b, l.x, l.y, 5, dt);
+        }
+        continue;
+      }
+      if (f.phase !== 'live' && f.phase !== 'snap') continue;
+      const myHold = ball.h === b.id;
+      const nearestOf = (ids: number[]): { p: ParkPerson; dist: number } | null => {
+        let best: { p: ParkPerson; dist: number } | null = null;
+        for (const i of ids) {
+          const p = at(i);
+          if (!p) continue;
+          const dist = Math.hypot(p.x - b.x, p.y - b.y);
+          if (!best || dist < best.dist) best = { p, dist };
+        }
+        return best;
+      };
+      const foes = mine ? def : off;
+      const foe = nearestOf(foes);
+      if (mine) {
+        if (myHold) {
+          b.aim += dt;
+          const isQb = b.id === f.qb && b.slot !== 1;
+          if (isQb) {
+            if (b.aim < 1.1) this.botMove(b, f.los.x - d * 8, f.los.y, 3.2, dt);
+            else {
+              // find a receiver who is open and downfield, otherwise run
+              let pick: ParkPerson | null = null;
+              let bs = 0;
+              for (const i of recv) {
+                const r = at(i);
+                if (!r) continue;
+                const ahead = d * (r.x - b.x);
+                const gap = def.map(at).reduce((m, o) => (o ? Math.min(m, Math.hypot(o.x - r.x, o.y - r.y)) : m), 99);
+                const sc = ahead > 4 && gap > 3 ? gap + ahead * 0.2 : 0;
+                if (sc > bs) (bs = sc), (pick = r);
+              }
+              if (pick && b.wait <= 0) {
+                const dist = Math.hypot(pick.x - b.x, pick.y - b.y);
+                this.act(b.id, b, { a: 'act', power: 0.6, tx: pick.x + d * Math.min(6, dist / 4), ty: pick.y });
+                b.wait = 1;
+              } else if (b.aim > 3.6 || (foe && foe.dist < 3)) b.slot = 1;
+              else this.botMove(b, b.x, b.y, 0, dt);
+            }
+          } else {
+            const goal = d > 0 ? FOOT.goalRed + 4 : FOOT.goalBlue - 4;
+            let ty = f.los.y;
+            if (foe && foe.dist < 6) ty = b.y + (b.y >= foe.p.y ? 1 : -1) * 5;
+            this.botMove(b, goal, Math.max(FOOT.y0 + 1.5, Math.min(FOOT.y1 - 1.5, ty)), 4.6, dt);
+            if (foe && foe.dist < 2.3) this.doDive(b.id);
+          }
+          b.wait -= dt;
+          continue;
+        }
+        if (ball.h && this.team(ball.h, 'football') === b.team) {
+          // block for the runner
+          if (b.id !== f.ctr && foe) this.botMove(b, foe.p.x, foe.p.y, 4.3, dt);
+          continue;
+        }
+        if (!ball.h && f.air) {
+          const l = this.landing(ball);
+          if (b.id !== f.ctr && recv.includes(b.id) && Math.hypot(l.x - b.x, l.y - b.y) < 14) this.botMove(b, l.x, l.y, 5.2, dt);
+          continue;
+        }
+        if (!ball.h && (f.phase === 'live') && !f.air) {
+          if (b.id !== f.ctr) this.botMove(b, ball.x, ball.y, 5, dt);
+          continue;
+        }
+        if (b.id === f.ctr) continue;
+        if (recv.includes(b.id)) {
+          const k = recv.indexOf(b.id);
+          const lat = (k % 2 ? -1 : 1) * (7 + 3 * Math.floor(k / 2));
+          const run = d * (b.x - f.los.x);
+          this.botMove(b, f.los.x + d * 15, f.los.y + (run > 9 ? lat * 0.4 : lat), 5, dt);
+        }
+        continue;
+      }
+      // defence
+      if (!ball.h) {
+        if (f.air) {
+          const l = this.landing(ball);
+          const nearest = def.map((i) => at(i)).filter((p): p is ParkPerson => !!p).reduce((m, p) => (Math.hypot(p.x - l.x, p.y - l.y) < Math.hypot(m.x - l.x, m.y - l.y) ? p : m));
+          if (nearest.id === b.id) {
+            this.botMove(b, l.x, l.y, 5, dt);
+            if (Math.hypot(ball.x - b.x, ball.y - b.y) < 2.2 && ball.z > 0.8 && ball.z < 3.2) this.doSwat(b.id, b);
+          } else {
+            const k = Math.max(0, def.indexOf(b.id));
+            const r = at(recv[k % Math.max(1, recv.length)]);
+            if (r) this.botMove(b, r.x + d * 2, r.y, 4.8, dt);
+          }
+        } else this.botMove(b, ball.x, ball.y, 5, dt);
+        continue;
+      }
+      if (!holder) continue;
+      const hold = holder;
+      if (hold.id === f.qb && b.slot !== 2 && !f.air) {
+        const k = Math.max(0, def.indexOf(b.id));
+        if (k === 0 || Math.hypot(hold.x - b.x, hold.y - b.y) < 6) this.botMove(b, hold.x, hold.y, 4.9, dt);
+        else {
+          const r = at(recv[(k - 1) % Math.max(1, recv.length)]);
+          if (r) this.botMove(b, r.x + d * 2, r.y, 4.8, dt);
+        }
+      } else this.botMove(b, hold.x + d * 1.0, hold.y, 4.9, dt);
+      const dist = Math.hypot(hold.x - b.x, hold.y - b.y);
+      if (dist < 2.4 && dist > 1) this.doDive(b.id);
     }
   }
 
@@ -1062,11 +1680,12 @@ export class ParkSim {
         const b = this.balls[k];
         return [n(b.x), n(b.y), n(b.z), n(b.vx), n(b.vy), n(b.vz), b.h];
       }),
-      bots: [...this.bots, ...this.sportBots].map((b) => [b.id, b.name, n(b.x), n(b.y), n(b.yaw)]),
-      sam: [...this.samPlayers],
-      botFill: { ...this.botFill },
+      bots: this.bots.map((b) => [b.id, b.name, n(b.x), n(b.y), n(b.yaw), (b.lie ?? 0) > 0 ? 1 : 0]),
+      fill: this.fill,
+      sam: this.samWith.has(id) ? 1 : 0,
+      dave: this.daveWith.has(id) ? 1 : 0,
       roster: Object.fromEntries(SPORTS.map((s) => [s, [...this.roster[s]]])),
-      football: { st: this.fb.st, a: this.fb.a, b: this.fb.b, poss: this.fb.poss, down: this.fb.down, fd: n(this.fb.fd), clock: Math.max(0, Math.ceil(this.fb.clock)), live: this.fb.live, try: this.fb.try, kickoff: this.fb.kickoff, snapper: this.fb.snapper, msg: this.msgs.football },
+      football: { st: this.fb.st, a: this.fb.a, b: this.fb.b, poss: this.fb.poss, down: this.fb.down, fd: n(this.fb.fd), clock: Math.max(0, Math.ceil(this.fb.clock)), live: this.fb.live, ph: this.fb.phase, qb: this.fb.qb, ctr: this.fb.ctr, lx: n(this.fb.los.x), ly: n(this.fb.los.y), hike: this.fb.hike, msg: this.msgs.football },
       baseball: { st: this.bb.st, a: this.bb.a, b: this.bb.b, inning: this.bb.inning, top: this.bb.top, outs: this.bb.outs, balls: this.bb.balls, strikes: this.bb.strikes, phase: this.bb.phase, batter: this.bb.batter, pitcher: this.bb.pitcher, runners: this.bb.runners.map((r) => [r.id, r.last]), msg: this.msgs.baseball },
       basket: { st: this.bk.st, a: this.bk.a, b: this.bk.b, clock: Math.max(0, Math.ceil(this.bk.clock)), restrict: this.bk.restrict, msg: this.msgs.basket },
     });

@@ -5,7 +5,9 @@
 
 import { garageBlocks } from './garage';
 import { WALK_BOUNDS, isWater } from './harbor';
-import { BUILDINGS, DOOR_REACH, LOTS, LOT_COUNT, ROADS, SIDEWALK, TOWN_BOUNDS, TOWN_SPAWN, TREES, roadAt, type Building, type BuildingKind, type Lot } from './city';
+import { BUILDINGS, DOOR_REACH, LOTS, LOT_COUNT, PARK_ORIGIN, PARK_RECT, ROADS, inParkZone, SIDEWALK, TOWN_BOUNDS, TOWN_SPAWN, TREES, roadAt, type Building, type BuildingKind, type Lot } from './city';
+export { PARK_ORIGIN, PARK_RECT, inParkZone };
+import { PARK, parkBlocked } from './parkGames';
 export { BUILDINGS, DOOR_REACH, LOTS, LOT_COUNT, TOWN_BOUNDS, TOWN_SPAWN, TREES };
 export type { Building, BuildingKind, Lot };
 
@@ -34,12 +36,22 @@ const BLOCKS: Array<{ x0: number; y0: number; x1: number; y1: number }> = [
   ...LOTS.filter((l) => l.cls !== 'U').map((l) => ({ x0: l.x0, y0: l.y0, x1: l.x1, y1: l.y1 })),
 ];
 
+/** Inside Riverside Park, on foot: the park's own obstacles, with an opening in the fence at the gate on the south side. */
+function parkBlockedTown(lx: number, ly: number): boolean {
+  if (Math.abs(lx) < 3 && ly < PARK.y0 + 1.5) return false;
+  return parkBlocked(lx, ly);
+}
+
+/** Cars and boats stay out of the park altogether. */
+export const townBlockedVeh = (x: number, y: number, pad = 0.1): boolean => inParkZone(x, y, 1.5) || townBlocked(x, y, pad);
+
 /** Is a person unable to stand here? (Outside the town, inside a building, a house or a tree.) */
 export function townBlocked(x: number, y: number, pad = 0.3): boolean {
   const gb = garageBlocks(x, y, pad);
   if (gb !== null) return gb;
   if (x < WALK_BOUNDS.x0 || x > WALK_BOUNDS.x1 || y < WALK_BOUNDS.y0 || y > WALK_BOUNDS.y1) return true;
   if (isWater(x, y)) return true; // the bay: only boats go there
+  if (x > PARK_RECT.x0 && x < PARK_RECT.x1 && y > PARK_RECT.y0 && y < PARK_RECT.y1) return parkBlockedTown(x - PARK_ORIGIN.x, y - PARK_ORIGIN.y);
   for (const q of BLOCKS) if (x > q.x0 - pad && x < q.x1 + pad && y > q.y0 - pad && y < q.y1 + pad) return true;
   for (const t of TREES) if (Math.hypot(x - t.x, y - t.y) < 0.6 + pad) return true;
   return false;

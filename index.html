@@ -513,10 +513,7 @@
       #intro-start-button:hover { background:#fff; color:#080808; transform:translateY(-2px); }
       #intro-start-button:focus-visible { outline:2px solid #fff; outline-offset:5px; }
       #intro-video-wrap.active { opacity:1; }
-      #intro-video { display:block; width:100%; height:100%; object-fit:contain; background:#030306; cursor:pointer; }
-      #intro-skip-button { position:absolute; z-index:2; right:28px; bottom:26px; padding:12px 22px; border:1px solid rgba(255,255,255,.8); border-radius:3px; background:rgba(8,10,16,.72); color:#fff; font:inherit; font-size:12px; font-weight:700; letter-spacing:.2em; cursor:pointer; opacity:0; visibility:hidden; transition:opacity .2s ease, background .2s ease; }
-      #intro-skip-button:hover { background:rgba(255,255,255,.94); color:#111; }
-      #intro-video-wrap.skip-visible #intro-skip-button { opacity:1; visibility:visible; }
+      #intro-video { display:block; width:100%; height:100%; object-fit:contain; background:#030306; }
       #title-screen {
         position: fixed; inset: 0; z-index: 1000; overflow: hidden;
         display: grid; place-items: center; background: #030306; opacity: 1;
@@ -594,8 +591,7 @@
       <div id="intro-brand" class="title-card active"><div class="brand-name">PRESSMAN GAMES</div></div>
       <div id="intro-credit" class="title-card"><div class="credit-line">Made with the help of<br><strong>Claude and ChatGPT</strong></div></div>
       <div id="intro-start-gate" aria-label="Start Livescape"><button id="intro-start-button" type="button">START GAME</button></div>
-      <div id="intro-video-wrap" aria-label="Livescape opening video"><video id="intro-video" muted playsinline preload="auto" src="/livescape-intro-video.mp4"></video>
-        <button id="intro-skip-button" type="button">SKIP</button></div>
+      <div id="intro-video-wrap" aria-label="Livescape opening video"><video id="intro-video" muted playsinline preload="auto" src="/livescape-intro-video.mp4"></video></div>
       <section id="title-menu" aria-label="Livescape">
         <div class="title-content">
           <div class="title-eyebrow">A WORLD OF YOUR OWN</div>

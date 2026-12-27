@@ -66,7 +66,10 @@ import { awayPanel, jobsPanel, transitPanel, travelAction } from './travelPanels
 import { BLDS, EAT_IN, MENUS, ROAD, buildScape, menuPrice, nearestSpot, scapeMesh, staffAt, walkable, type Scape, type Spot } from './scape';
 import { motorAction, motorPanel } from './motorPanels';
 import { newState as newCarState, spawnSpot, step as stepCar, type CarState } from './townCar';
-import { BUILDINGS, Crowd, LOTS, TOWN_SPAWN, nearestPoi as nearestTownPoi, shopDef, townBlocked, townPois, type TownPoi } from './town';
+import { PARK_ORIGIN, inParkZone } from './city';
+import { GATE } from './parkGames';
+import { LocalWalker } from './parkMode';
+import { BUILDINGS, Crowd, LOTS, TOWN_SPAWN, nearestPoi as nearestTownPoi, shopDef, townBlocked, townBlockedVeh, townPois, type TownPoi } from './town';
 import { buildHolidayDecor, buildHouse, buildTower, buildTown, buildTownGlow } from './townScene';
 import { BONUS_CHOICES, businessPrice } from '../server/town';
 import { describeNeeds } from './needs';
@@ -547,7 +550,7 @@ export class WatchMode {
       avatarMesh: (c, p, i) => this.avatarMesh(c, p, i),
       drawYou: (m, pose) => {
         const me = this.world.you.id;
-        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), m, { spec: 0.1 });
+        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), mat4Multiply(mat4Translation(PARK_ORIGIN.x, PARK_ORIGIN.y, 0), m), { spec: 0.1 });
       },
       get wallet() {
         return self.wallet;
@@ -568,7 +571,7 @@ export class WatchMode {
     });
     this.park = new ParkClient({
       game,
-      walker: this.walker,
+      walker: new LocalWalker(this.walker),
       gear: () => ({ shoes: this.wallet.look(this.world.you.id).shoes, bat: this.wallet.data.bat }),
       avatarMesh: (c, p, i) => this.avatarMesh(c, p, i),
       drawYou: (m, pose) => {
@@ -579,14 +582,14 @@ export class WatchMode {
       closePanel: () => this.ui.hidePanel(),
       panelOpen: () => this.ui.panelOpen,
       toast: (t, ms) => this.ui.toast(t, ms),
-      exit: () => this.leavePark(),
+      exit: () => {},
       hud: ui.placeHud,
       setTags: (t) => ui.setTags(t),
       get net() {
         return self.world;
       },
       season: () => this.seasonNow(),
-      others: () => (this.world.crowdPlace === 'park' ? this.world.crowd.map((p) => ({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pose: p.pose === 'sit' ? ('sit' as const) : p.pose === 'lie' ? ('lie' as const) : ('stand' as const) })) : []),
+      others: () => (this.world.crowdPlace === 'town' ? this.world.crowd.filter((p) => p.rd === undefined && inParkZone(p.x, p.y, 3)).map((p) => ({ id: p.id, name: p.name, x: p.x - PARK_ORIGIN.x, y: p.y - PARK_ORIGIN.y, z: p.z, yaw: p.yaw, pose: p.pose === 'sit' ? ('sit' as const) : p.pose === 'lie' ? ('lie' as const) : ('stand' as const) })) : []),
     });
     this.arena = new ArenaClient({ game, world: this.world, avatarMesh: (c, p, i) => this.avatarMesh(c, p, i), hud: ui.arenaHud, setTags: (t) => ui.setTags(t) });
     this.world.onArenaJoined = (m) => {
@@ -643,7 +646,7 @@ export class WatchMode {
     window.addEventListener('keydown', (e) => this.keydown(e));
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
-      if (this.state === 'park') this.park.onKeyUp(e.code);
+      if (this.state === 'town' && this.park.active) this.park.onKeyUp(e.code);
     });
     window.addEventListener('blur', () => this.keys.clear());
   }
@@ -1517,17 +1520,13 @@ export class WatchMode {
       if (e.code === 'Escape' || e.code === 'KeyE' || e.code === 'KeyB') this.closeModals();
       return;
     }
-    if (this.state === 'park' && this.park.onKeyDown(e.code)) {
+    if (this.state === 'town' && this.park.active && !this.drv && !this.fishing && this.park.onKeyDown(e.code)) {
       e.preventDefault();
       return;
     }
     switch (e.code) {
       case 'Escape':
         if (this.state === 'town') break;
-        if (this.state === 'park') {
-          this.leavePark();
-          break;
-        }
         if (this.state === 'place') {
           if (this.place.tryLeave()) this.leavePlace();
           break;
@@ -1567,8 +1566,8 @@ export class WatchMode {
           else this.startFishing();
           break;
         }
-        if (this.state === 'place') this.place.toggleSeat();
-        else if (this.state === 'park') this.park.toggleSeat();
+        if (this.state === 'town' && this.park.wantsSeat()) this.park.toggleSeat();
+        else if (this.state === 'place') this.place.toggleSeat();
         else if (this.state === 'away') this.standUpScape();
         else this.toggleSeat();
         break;
@@ -1790,6 +1789,7 @@ export class WatchMode {
   /** E in town: go through the door you are standing at. */
   private interactTown(): void {
     if (this.fishing) return this.fishPress();
+    if (this.park.wantsInteract() && !this.drv) return this.park.interact();
     if (this.drv) return this.exitCar();
     if (this.world.riding) return this.leaveRide();
     if (this.collectDelivery()) return;
@@ -1835,7 +1835,6 @@ export class WatchMode {
       this.travelRegion = 'near';
       this.travelN = 0;
     }
-    if (q.kind === 'park') return this.enterPark();
     if (q.kind === 'stadium') {
       this.state = 'menu';
       this.world.setPlace('');
@@ -1864,30 +1863,12 @@ export class WatchMode {
     if (!this.place.enter(q)) this.openTown();
   }
 
-  /** Walk through the gate of Riverside Park (see parkMode.ts and src/server/park.ts). */
-  private enterPark(): void {
-    this.closeModals();
-    this.ui.hideAll();
-    this.state = 'park';
-    this.pose = 'stand';
-    this.seat = null;
-    this.visit = null;
-    this.keys.clear();
-    this.world.setSubs(new Set());
-    this.ui.setTags([]);
-    this.ui.showHud('RIVERSIDE PARK', 'W/S walk · A/D strafe · ←/→ turn · hold Space throw/shoot · Q pass · E scoreboard · F bench · Esc leave');
-    this.ui.setRaceBoxVisible(false);
-    this.ui.root.classList.remove('hidden');
-    this.park.enter();
-    this.world.setPlace('park');
-    void this.world.connect();
-  }
-
-  private leavePark(): void {
-    this.park.leave();
-    this.ui.hidePanel();
-    this.ui.setTags([]);
-    this.openTown();
+  /** (Dev and tests) Stand just inside the gate of Riverside Park, which is part of the open town. */
+  enterPark(): void {
+    if (this.state !== 'town') this.openTown();
+    this.walker.x = PARK_ORIGIN.x + GATE.x;
+    this.walker.y = PARK_ORIGIN.y + GATE.y + 2.2;
+    this.walker.yaw = GATE.yaw;
   }
 
   private leavePlace(): void {
@@ -2600,7 +2581,7 @@ export class WatchMode {
     const px = d.s.x;
     const py = d.s.y;
     const boat = carModelOf(d.car.model)?.body === 'boat';
-    const lost = stepCar(d.s, inp, carPerf(d.car), dt, boat ? (x, y) => !isWater(x, y) : (x, y) => townBlocked(x, y, 0.1));
+    const lost = stepCar(d.s, inp, carPerf(d.car), dt, boat ? (x, y) => !isWater(x, y) : (x, y) => townBlockedVeh(x, y, 0.1));
     driveCar(d.car, Math.hypot(d.s.x - px, d.s.y - py));
     if (lost > 4) {
       const dent = crash(d.car, lost);
@@ -3607,7 +3588,17 @@ export class WatchMode {
       if (this.fishing) this.fishTick(dt, inp, blockedUi);
       else if (this.drv) this.driveTick(dt, k, blockedUi);
       else if (this.world.riding) this.rideTick();
-      else this.walker.step(dt, inp, (x, y) => townBlocked(x, y));
+      else {
+        // Riverside Park is part of town: you are in it while you stand inside its fence on foot
+        const inPark = inParkZone(this.walker.x, this.walker.y, 0.5);
+        if (inPark && !this.park.active) this.park.enter();
+        else if (!inPark && this.park.active) this.park.leave();
+        if (this.park.active) this.park.preStep();
+        if (this.park.active && this.park.controlsBody()) this.walker.moving = false;
+        else this.walker.step(dt, inp, (x, y) => townBlocked(x, y));
+        if (this.park.active) this.park.update(dt, inp, blockedUi);
+      }
+      if (this.park.active && (this.drv || this.fishing || this.world.riding)) this.park.leave();
       this.sharedCarsTick(dt);
       const p = this.townPoiNear();
       const q = p?.kind === 'building' ? BUILDINGS.find((b) => b.id === p.id) : null;
@@ -3615,6 +3606,7 @@ export class WatchMode {
       const lotMine = lotInfo ? this.wallet.data.props.some((q) => this.world.homeAddrs[q.pid] === lotInfo.address) : false;
       const dd = this.deliveryAtDoor();
       this.prompt = dd ? `E · take your delivery from ${dd.courier}` : p ? (p.kind === 'house' ? (lotMine ? `E · go into your house (${lotInfo?.address})` : `E · visit ${lotInfo?.owner}'s house (${lotInfo?.address})`) : `E · enter ${q?.label ?? p.label}${q && this.decorNow()?.sale.get(q.id) ? ` (🏷 ${Math.round(this.decorNow()!.sale.get(q.id)! * 100)}% off today)` : ''}`) : '';
+      if (this.park.active && !p && !dd && this.park.prompt) this.prompt = this.park.prompt;
       if (this.fishing) this.prompt = this.fishPrompt();
       else if (this.drv) this.prompt = this.drvPrompt;
       else if (this.world.riding) this.prompt = this.ridePrompt;
@@ -3656,7 +3648,7 @@ export class WatchMode {
     this.posTimer += dt;
     if (this.posTimer > 0.125 && (this.state === 'live' || this.state === 'home' || this.state === 'town' || this.state === 'place' || this.state === 'park' || this.state === 'away')) {
       this.posTimer = 0;
-      this.world.sendPos({ x: this.walker.x, y: this.walker.y, z: this.state === 'away' ? (this.scape?.floorZ ?? 0) : this.walker.z, yaw: this.walker.yaw, pose: this.state === 'place' ? this.place.netPose : this.state === 'park' ? this.park.netPose : this.state === 'away' ? this.sPose : this.pose, em: this.myEmoteIdx(), ...(this.wallet.data.look ? { lk: encodeLook(this.wallet.look(this.world.you.id)) } : {}), ...(this.drv && this.state === 'town' ? { cv: `${this.drv.car.model}:${this.drv.car.color}${encodeMods(this.drv.car.mods) ? ':' + encodeMods(this.drv.car.mods) : ''}`, ci: this.drv.car.id, op: this.drv.car.open ? 1 : 0, ...(this.song ? { mu: this.song } : {}) } : {}) });
+      this.world.sendPos({ x: this.walker.x, y: this.walker.y, z: this.state === 'away' ? (this.scape?.floorZ ?? 0) : this.walker.z, yaw: this.walker.yaw, pose: this.state === 'place' ? this.place.netPose : this.state === 'town' && this.park.active ? this.park.netPose : this.state === 'away' ? this.sPose : this.pose, em: this.myEmoteIdx(), ...(this.wallet.data.look ? { lk: encodeLook(this.wallet.look(this.world.you.id)) } : {}), ...(this.drv && this.state === 'town' ? { cv: `${this.drv.car.model}:${this.drv.car.color}${encodeMods(this.drv.car.mods) ? ':' + encodeMods(this.drv.car.mods) : ''}`, ci: this.drv.car.id, op: this.drv.car.open ? 1 : 0, ...(this.song ? { mu: this.song } : {}) } : {}) });
     }
     if (this.fit && !(this.ui.panelOpen && this.ui.panelKind === 'store')) this.fit = null; // left the store: back to what you own
     ui.setPrompt(blockedUi ? '' : this.prompt);
@@ -3791,7 +3783,8 @@ export class WatchMode {
     }
     r.draw(tw, id, { doubleSided: true });
     this.drawFishing();
-    const tags: Array<{ x: number; y: number; text: string; near: number }> = [];
+    const parkTags = Math.hypot(x - PARK_ORIGIN.x, y - PARK_ORIGIN.y) < 300 ? this.park.render() : [];
+    const tags: Array<{ x: number; y: number; text: string; near: number }> = [...parkTags];
     const lv = g.lastView;
     const cv = r.canvas;
     const tag = (px: number, py: number, pz: number, text: string, far = 60) => {
@@ -3858,7 +3851,7 @@ export class WatchMode {
       return;
     }
     const mirror = this.fit ? performance.now() / 1000 * 1.2 : 0; // trying clothes on: turn slowly so you see yourself from every side
-    r.draw(this.avatarMesh(avatarColor(this.world.you.id), 'stand', this.world.you.id), this.emoteMatrix(mat4Multiply(mat4Translation(x, y, bob), mat4RotationZ(yaw + mirror)), this.myEmoteIdx(), this.myEmote.t), { spec: 0.1 });
+    if (!this.park.active) r.draw(this.avatarMesh(avatarColor(this.world.you.id), 'stand', this.world.you.id), this.emoteMatrix(mat4Multiply(mat4Translation(x, y, bob), mat4RotationZ(yaw + mirror)), this.myEmoteIdx(), this.myEmote.t), { spec: 0.1 });
     this.drawCrowd(tags);
   }
 
@@ -3992,6 +3985,7 @@ export class WatchMode {
       const cv = g.renderer.canvas;
       for (const p of this.world.crowd) {
         if (p.rd !== undefined) continue; // a passenger is inside somebody's car
+        if (this.state === 'town' && this.park.active && inParkZone(p.x, p.y, 3)) continue; // the park draws its own people
         let wx = p.x;
         let wy = p.y;
         let wz = p.z;

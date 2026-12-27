@@ -204,11 +204,11 @@ export class Renderer {
     gl.clearColor(e.fogColor[0], e.fogColor[1], e.fogColor[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniformMatrix4fv(this.u.uViewProj, false, this.viewProj);
-    gl.uniform3fv(this.u.uLightDir, e.sunDir);
-    gl.uniform3fv(this.u.uSunColor, e.sunColor);
-    gl.uniform3fv(this.u.uSkyAmbient, e.skyAmbient);
-    gl.uniform3fv(this.u.uGroundAmbient, e.groundAmbient);
-    gl.uniform3fv(this.u.uFogColor, e.fogColor);
+    gl.uniform3fv(this.u.uLightDir, [...e.sunDir]);
+    gl.uniform3fv(this.u.uSunColor, [...e.sunColor]);
+    gl.uniform3fv(this.u.uSkyAmbient, [...e.skyAmbient]);
+    gl.uniform3fv(this.u.uGroundAmbient, [...e.groundAmbient]);
+    gl.uniform3fv(this.u.uFogColor, [...e.fogColor]);
     gl.uniform1f(this.u.uFogDensity, e.fogDensity);
     gl.uniform3f(this.u.uCamPos, camPos[0], camPos[1], camPos[2]);
   }
