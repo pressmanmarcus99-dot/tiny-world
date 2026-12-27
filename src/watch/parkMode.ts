@@ -558,6 +558,16 @@ export class ParkClient {
     const near = p ? Math.max(0.1, 1 - Math.hypot(p.x - me.x, p.y - me.y) / 40) : 0.6;
     const v = 0.1 * near;
     switch (e.e) {
+      case 'position':
+        if (id === this.me) {
+          this.ctx.walker.x = Number(e.x) || 0;
+          this.ctx.walker.y = Number(e.y) || 0;
+          this.ctx.walker.yaw = Number(e.yaw) || 0;
+          this.ctx.walker.z = 0;
+          this.ctx.walker.moving = false;
+          this.seatAt = null;
+        }
+        break;
       case 'say':
         if (e.text) {
           this.ctx.toast(String(e.text), 3200);
