@@ -290,7 +290,11 @@ export class ParkSim {
     } else if (sport === 'baseball') {
       const role = this.roles.baseball.get(id) ?? '';
       const batting: Team = this.bb.top ? 'A' : 'B';
-      if (id === this.bb.batter || (this.bb.st !== 'play' && role === 'Batter' && team === batting)) {
+      const runner = this.bb.runners.find((r) => r.id === id);
+      if (runner) {
+        const base = BASES[Math.min(3, runner.last)];
+        x = base.x; y = base.y; yaw = -Math.PI / 2;
+      } else if (id === this.bb.batter || (this.bb.st !== 'play' && role === 'Batter' && team === batting)) {
         x = BATTER_BOX.x; y = BATTER_BOX.y; yaw = Math.PI / 2;
       } else if (role === 'Pitcher') { x = MOUND.x; y = MOUND.y; yaw = -Math.PI / 2; }
       else if (role === 'Catcher') { x = DIA.hx; y = DIA.hy - 3.1; yaw = Math.PI / 2; }
