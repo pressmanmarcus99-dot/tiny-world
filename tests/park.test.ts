@@ -541,12 +541,12 @@ test('joining a team assigns a playable role and moves the player to that positi
   people.set(1, { id: 1, name: 'Player', x: 0, y: 0, yaw: 0 });
   sim.join(1);
   sim.msg(1, { a: 'team', sport: 'baseball', team: 'A' });
-  assert.equal(sim.roles.baseball.get(1), 'Batter');
-  assert.ok(Math.hypot(people.get(1)!.x - BATTER_BOX.x, people.get(1)!.y - BATTER_BOX.y) < 0.01,
-    'the player is moved to home plate instead of being left outside the field');
-  sim.msg(1, { a: 'role', sport: 'baseball', role: 'First Base' });
+  assert.equal(sim.roles.baseball.get(1), 'First Base');
   assert.ok(Math.hypot(people.get(1)!.x - BASES[0].x, people.get(1)!.y - BASES[0].y) < 0.01,
-    'choosing a different position moves the player to that position');
+    'the player starts at their assigned fielding position');
+  sim.msg(1, { a: 'role', sport: 'baseball', role: 'Batter' });
+  assert.ok(Math.hypot(people.get(1)!.x - BATTER_BOX.x, people.get(1)!.y - BATTER_BOX.y) < 0.01,
+    'choosing Batter moves the player to home plate');
 });
 
 test('sports bots move at a human-readable pace instead of teleporting', () => {
