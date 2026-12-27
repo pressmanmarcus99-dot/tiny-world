@@ -416,16 +416,35 @@ export const BLDS: ReadonlyArray<Bld> = [
   { id: 'boatshop', title: 'Harbor Boats & Marine', L: 20, desk: 'the boat counter (boats, fuel, repairs)', cars: 2, lifts: 0, benches: 1, kiosk: false },
   { id: 'tackle', title: 'Hook & Line Tackle Shop', L: 18, desk: 'the tackle counter (rods, bait, selling fish)', cars: 0, lifts: 0, benches: 1, kiosk: false },
   { id: 'sportsstore', title: 'Home Run Sports', L: 20, desk: 'the sports counter (bats, cleats, basketball shoes)', cars: 0, lifts: 0, benches: 1, kiosk: false },
+  { id: 'casino', title: 'Lucky Strike Casino', L: 30, desk: '', cars: 0, lifts: 0, benches: 0, kiosk: false },
   { id: 'station', title: 'Central Station concourse', L: 32, desk: 'the ticket office (journeys and passes)', cars: 0, lifts: 0, benches: 4, kiosk: true },
   { id: 'ferry', title: 'Harbor Ferry Terminal', L: 22, desk: 'the ticket booth (sailings)', cars: 0, lifts: 0, benches: 3, kiosk: true },
   { id: 'airterm', title: 'Airport terminal', L: 34, desk: 'the check-in desk (flights)', cars: 0, lifts: 0, benches: 5, kiosk: true },
 ];
+/** Lucky Strike: blackjack and roulette tables (a dealer behind each) and video poker machines along the back wall. */
+function casinoFloor(s: Scape): Scape {
+  const tables: Array<[string, number, number]> = [['bj', 9, -1], ['bj', 9, 1], ['rl', 17, -1], ['rl', 17, 1]];
+  tables.forEach(([g, x, side], i) => {
+    const ty = side * 4.6;
+    s.solids.push({ x0: x - 1.6, y0: ty - 0.9, x1: x + 1.6, y1: ty + 0.9 });
+    s.spots.push({ id: `tbl${i}`, kind: 'panel', x, y: side * 2.6, yaw: side > 0 ? Math.PI / 2 : -Math.PI / 2, label: g === 'bj' ? 'a blackjack table (E to sit down and play)' : 'a roulette table (E to place bets)', data: `casino:${g}`, reach: 1.7 });
+    s.staff.push({ a: [x - 0.3, side * 6.2], b: [x + 0.3, side * 6.2], speed: 0.1, color: g === 'bj' ? 0x1a1a2a : 0x2a1a1a, id: 940 + i, name: 'the dealer' });
+  });
+  for (let i = 0; i < 4; i++) {
+    const y = -5.4 + i * 3.6;
+    s.solids.push({ x0: 26, y0: y - 0.6, x1: 27.2, y1: y + 0.6 });
+    s.spots.push({ id: `vp${i}`, kind: 'panel', x: 24.7, y, yaw: 0, label: 'a video poker machine (E to play)', data: 'casino:vp', reach: 1.6 });
+  }
+  s.passengers.push({ x: 13, y: 0.5, yaw: 0, color: 0x6a2a3a, pose: 'stand', id: 990 }, { x: 21, y: -1, yaw: 3, color: 0x2a5a6a, pose: 'stand', id: 991 });
+  return s;
+}
 function building(c: City, id: string): Scape {
   const d = BLDS.find((x) => x.id === id) ?? BLDS[0];
   const L = d.L;
   const r = rng([...id].reduce((h, ch) => h * 31 + ch.charCodeAt(0), 11));
   const s: Scape = { id: `shop:${c.id}:bld:${id}`, title: d.title, kind: 'shop', start: { x: 2.5, y: 0, yaw: 0 }, floors: [{ x0: 0, y0: -7, x1: L, y1: 7 }], solids: [], spots: [], passengers: [], staff: [], floorZ: 0 };
   s.spots.push({ id: 'leave', kind: 'panel', x: 0.9, y: 0, yaw: Math.PI, label: 'the door (back to the street)', data: 'leave', reach: 1.6 });
+  if (id === 'casino') return casinoFloor(s);
   // the counter
   s.solids.push({ x0: 7.2, y0: -2.4, x1: 8.4, y1: 2.4 });
   s.spots.push({ id: 'desk', kind: 'panel', x: 6, y: 0, yaw: 0, label: d.desk, data: 'bld', reach: 2.2 });
@@ -684,6 +703,33 @@ export function scapeMesh(s: Scape, city?: City): { solid: MeshData; glass: Mesh
       b.box(sp.x, sp.y, z + 0.5, 0.7, 0.7, 0.12, col(0x8a2a2a));
       b.box(sp.x - 0.3 * Math.cos(sp.yaw), sp.y - 0.3 * Math.sin(sp.yaw), z + 0.85, 0.1 + Math.abs(Math.sin(sp.yaw)) * 0.5, 0.1 + Math.abs(Math.cos(sp.yaw)) * 0.5, 0.7, col(0x8a2a2a));
     } else if (sp.kind === 'menu' && sp.follow === undefined) b.box(sp.x + 0.9, sp.y, z + 0.55, 0.9, 1.8, 1.1, col(0x6a4a2a));
+  }
+  if (s.id.endsWith(':bld:casino')) {
+    b.box(cx, cy, z + 0.01, w - 0.3, d - 0.3, 0.04, col(0x5a1428)); // red carpet
+    for (const sp of s.spots) {
+      const g = sp.data;
+      if (!g || !g.startsWith('casino:')) continue;
+      const tx = sp.x + Math.cos(sp.yaw) * 2.0;
+      const ty = sp.y + Math.sin(sp.yaw) * 2.0;
+      if (g === 'casino:vp') {
+        b.box(tx, ty, z + 1.2, 1.2, 1.0, 1.6, col(0xa81c2c)); // cabinet
+        gl.box(tx - 0.62, ty, z + 1.55, 0.04, 0.8, 0.6, [0.4, 0.9, 1]); // screen
+        gl.box(tx - 0.62, ty, z + 2.05, 0.04, 0.9, 0.12, [1, 0.85, 0.2]); // marquee
+        b.box(tx - 0.5, ty, z + 1.05, 0.5, 0.9, 0.1, col(0x2a2a30)); // button deck
+      } else {
+        b.box(tx, ty, z + 0.84, 3.2, 1.7, 0.06, col(g === 'casino:bj' ? 0x1f6a3a : 0x155a30)); // felt
+        b.box(tx, ty, z + 0.82, 3.4, 1.9, 0.04, col(0x3a2412)); // rail
+        if (g === 'casino:bj') {
+          for (let k = -1; k <= 1; k++) b.box(tx + k * 0.8, ty - Math.sin(sp.yaw) * 0.3, z + 0.9, 0.3, 0.2, 0.02, col(0xf4f4f0)); // cards
+        } else {
+          b.box(tx + 0.9, ty, z + 0.92, 1.0, 1.0, 0.1, col(0x4a2a12)); // wheel bowl
+          gl.box(tx + 0.9, ty, z + 0.99, 0.5, 0.5, 0.04, [1, 0.82, 0.3]); // gold hub
+          for (let k = 0; k < 6; k++) b.box(tx - 1.3 + k * 0.28, ty + 0.5, z + 0.9, 0.2, 0.2, 0.03, col(k % 2 ? 0xc02020 : 0x181818)); // number grid
+        }
+        gl.box(tx, ty + (sp.yaw > 0 ? 1 : -1) * 1.0, z + 0.9, 3.0, 0.05, 0.02, [0.95, 0.8, 0.3]); // brass edge
+      }
+    }
+    for (let x = f.x0 + 4; x < f.x1 - 1; x += 3) gl.box(x, 0, 2.7, 0.3, 11, 0.12, [1, 0.35, 0.55]); // neon ceiling strips
   }
   if (s.kind === 'shop') for (let x = f.x0 + 3; x < f.x1 - 1; x += 4) for (const sy of [f.y0 + 0.12, f.y1 - 0.12]) gl.box(x, sy, 2.3, 0.6, 0.1, 0.35, [1, 1, 1]); // wall lamps
   return { solid: b.build(), glass: g.build(), glow: gl.build() };

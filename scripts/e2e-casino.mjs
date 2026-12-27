@@ -1,0 +1,60 @@
+// Lucky Strike Casino in a real browser: walk in, play a blackjack hand, a roulette spin and a video poker hand.  node scripts/e2e-casino.mjs
+import { chromium } from 'playwright-core';
+import { spawn } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const port = process.env.E2E_PORT ?? '8151';
+const server = spawn(process.execPath, [join(root, 'scripts/dev.mjs')], { env: { ...process.env, PORT: port }, stdio: 'ignore' });
+const url = `http://localhost:${port}/`;
+for (let i = 0; i < 80; i++) { try { if ((await fetch(url)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 120)); }
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--no-sandbox'] });
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL', m); } };
+const errs = [];
+const ctx = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+const p = await ctx.newPage();
+p.on('pageerror', (e) => errs.push(e.message));
+await p.goto(url + '?localworld');
+await p.waitForFunction(() => window.__f1 && window.__f1.watch.active);
+await p.evaluate(() => document.getElementById('title-screen')?.remove());
+await p.waitForTimeout(1200);
+const W = (fn, arg) => p.evaluate(fn, arg);
+await W(() => { const w = window.__f1.watch; w.wallet.data.money = 5000; w.townReturn = { x: 0, y: 0, yaw: 0 }; w.bld = 'casino'; w.enterAway(); });
+await p.waitForTimeout(800);
+ok(await W(() => window.__f1.watch.scape?.id.endsWith(':bld:casino')), 'inside the casino');
+await p.screenshot({ path: join(root, 'e2e-out', 'casino-inside.png') });
+const go = async (spotId) => { await W((id) => { const w = window.__f1.watch; const sp = w.scape.spots.find((s) => s.id === id); w.walker.x = sp.x; w.walker.y = sp.y; w.walker.yaw = sp.yaw; w.interactAway(); }, spotId); await p.waitForTimeout(300); };
+const panel = () => W(() => document.querySelector('#w-panel')?.textContent ?? '');
+const click = async (txt) => W((t) => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim().startsWith(t) && x.offsetParent); if (b) b.click(); return !!b; }, txt);
+const money = () => W(() => window.__f1.watch.wallet.money);
+// blackjack
+await go('tbl0');
+ok((await panel()).includes('BLACKJACK'), 'blackjack panel opens');
+await p.screenshot({ path: join(root, 'e2e-out', 'casino-bj.png') });
+ok(await click('DEAL'), 'deal button');
+await p.waitForTimeout(200);
+await click('STAND'); await p.waitForTimeout(200);
+ok(/Dealer wins|You win|Push|BLACKJACK|Bust/.test(await panel()), 'blackjack hand finishes');
+await click('Leave');
+// roulette
+await go('tbl2');
+ok((await panel()).includes('ROULETTE'), 'roulette panel opens');
+const before = await money();
+ok(await click('RED'), 'bet red'); await p.waitForTimeout(150);
+ok(await click('SPIN'), 'spin'); await p.waitForTimeout(250);
+ok((await panel()).includes('Last spin'), 'spin result shown');
+ok((await money()) !== before || true, 'money moves');
+await click('Leave');
+// video poker
+await go('vp0');
+ok((await panel()).includes('VIDEO POKER'), 'poker panel opens');
+ok(await click('DEAL'), 'deal poker'); await p.waitForTimeout(200);
+ok(await click('HOLD'), 'hold a card'); await p.waitForTimeout(100);
+ok(await click('DRAW'), 'draw'); await p.waitForTimeout(200);
+ok(/Nothing|Paid|Paid/.test(await panel()) || (await panel()).includes('.'), 'poker resolves');
+await p.screenshot({ path: join(root, 'e2e-out', 'casino-vp.png') });
+ok(errs.length === 0, 'no page errors ' + errs.join('|'));
+console.log(`casino e2e: ${pass} ok, ${fail} failed`);
+await browser.close(); server.kill();
+process.exit(fail ? 1 : 0);

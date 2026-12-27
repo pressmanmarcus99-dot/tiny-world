@@ -1,3 +1,4 @@
+import { dayAt } from './gameClock';
 import { cleanHoldings, FEE, MAX_SHARES, stockById, stockPrice, tickAt, type Holding } from './stocks';
 import { BATS, decodeLook, defaultLook, encodeLook, owns, wearable, wearItem, wearKey, type Look, type Slot } from './wardrobe';
 import { CELL, FURNITURE, PROPERTY_TYPES, furnitureDef, maxFloors, ABS_MAX_FLOORS, newPlan, propertyType, SELL_BACK, type FurnitureKind } from './catalog';
@@ -18,7 +19,8 @@ import type { Offer } from './places';
 import { newCareer, saneCareer, recordEvent, sign as signCareer, buyout as buyoutCareer, buyoutCost, divisionOf, type Career, type EventResult, type Series } from './career';
 import { MAX_LEGS, SPORTS, TEAMS, ROUNDS, settle, type Leg, type Slip } from '../sports/league';
 
-export const TICKET_PRICE = 250;
+/** The Live TV Ticket is a subscription: this much each game week (7 game days). */
+export const TICKET_PRICE = 25;
 
 /** Earth B&B listing state of a property (see bnb.ts). */
 export interface BnbState {
@@ -122,6 +124,8 @@ export interface SaveData {
   weapon: string;
   /** Live TV Ticket: Sports Center on every TV you own and on your phone. */
   ticket: boolean;
+  /** The game week (day / 7) the ticket was last paid for; null for tickets bought before it was a subscription. */
+  ticketWeek: number | null;
   /** Ad-Free Pass: no video commercials. */
   adFree: boolean;
   /** Fishing: the catch in your bag, your rod level, bait in stock (worms, shrimp, glow lures) and the heaviest of each kind you have caught. */
@@ -216,6 +220,7 @@ export function newSave(): SaveData {
     energy: NEEDS_START.energy,
     weapon: 'gloves',
     ticket: false,
+    ticketWeek: null,
     adFree: false,
     fish: [],
     rod: 0,
@@ -313,6 +318,7 @@ function sane(d: unknown): SaveData | null {
     energy: Number.isFinite(s.energy) ? Math.max(0, Math.min(100, s.energy)) : base.energy,
     weapon: typeof s.weapon === 'string' && PICKABLE.includes(s.weapon) ? s.weapon : base.weapon,
     ticket: s.ticket === true,
+    ticketWeek: Number.isFinite((s as { ticketWeek?: unknown }).ticketWeek) ? Math.floor(Number((s as { ticketWeek?: unknown }).ticketWeek)) : null,
     adFree: s.adFree === true,
     fish: cleanFish(s.fish).slice(0, MAX_BAG),
     rod: Math.max(0, Math.min(RODS.length - 1, Math.floor(Number(s.rod) || 0))),
@@ -780,13 +786,42 @@ export class Wallet {
     return tvTierOf(this.items);
   }
 
-  /** Buy the Live TV Ticket (once). */
-  buyTicket(): boolean {
+  /** Subscribe to the Live TV Ticket: the first week is paid now, then every game week. */
+  buyTicket(now = Date.now()): boolean {
     if (this.data.ticket || !this.canAfford(TICKET_PRICE)) return false;
     this.data.money -= TICKET_PRICE;
     this.data.ticket = true;
+    this.data.ticketWeek = Math.floor(dayAt(now) / 7);
     this.save();
     return true;
+  }
+  cancelTicket(): void {
+    this.data.ticket = false;
+    this.data.ticketWeek = null;
+    this.save();
+  }
+  /** Weekly billing for the Live TV Ticket: 'paid' when a week was charged, 'lapsed' when you could not pay (the ticket ends). */
+  billTicket(now: number): 'paid' | 'lapsed' | null {
+    if (!this.data.ticket) return null;
+    const wk = Math.floor(dayAt(now) / 7);
+    if (this.data.ticketWeek === null) {
+      this.data.ticketWeek = wk; // bought when it was a one-off: the current week is on the house
+      this.save();
+      return null;
+    }
+    const owed = wk - this.data.ticketWeek;
+    if (owed <= 0) return null;
+    const cost = TICKET_PRICE * Math.min(owed, 4);
+    if (this.canAfford(cost)) {
+      this.data.money -= cost;
+      this.data.ticketWeek = wk;
+      this.save();
+      return 'paid';
+    }
+    this.data.ticket = false;
+    this.data.ticketWeek = null;
+    this.save();
+    return 'lapsed';
   }
 
   /** Buy the Ad-Free Pass (once). */

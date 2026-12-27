@@ -2,6 +2,8 @@
 // Plain data in and out like motorPanels.ts, so the tests can press the buttons.
 import { CITIES, CONTINENTS, HOME_CITY, MODE_INFO, TIERS, cityOf, continentOf, countryOf, km, modesBetween, quote, type City, type Mode } from './geo';
 import { HOTELS, accessError, actPrice, atHome, buyPass, commuteModes, depart, doneToday, fareFor, hotelPrice, inTransit, markDone, moveFee, moveHere, passFor, passPrice, progress, rentOf, type TravelData } from './travel';
+import { dateAt, shortDate } from './calendar';
+import { clockText, hourAt } from './gameClock';
 import type { Wallet } from './save';
 import { jobInfo } from '../jobs/catalog';
 
@@ -28,7 +30,10 @@ export interface TResult {
   list?: { region?: string; n?: number };
 }
 const fmt = (n: number): string => `$${Math.floor(n).toLocaleString('en-US')}`;
-const hrs = (h: number): string => (h < 1 ? `${Math.round(h * 60)} min` : `${h.toFixed(1)} h`);
+/** A length of game time: minutes, hours, or days and hours for the long haul. */
+export const hrs = (h: number): string => (h < 1 ? `${Math.round(h * 60)} min` : h < 24 ? `${h.toFixed(1)} h` : `${Math.floor(h / 24)} d ${Math.round(h % 24)} h`);
+/** The game date and clock time at `ms`, e.g. "Mar 4, 4:20 pm". */
+export const gameWhen = (ms: number): string => `${shortDate(dateAt(ms))}, ${clockText(hourAt(ms))}`;
 const tr = (w: Wallet): TravelData => w.data.travel;
 const status = (w: Wallet): string => `Balance ${fmt(w.money)}  ·  Fullness ${Math.round(w.data.hunger)}%  ·  Energy ${Math.round(w.data.energy)}%`;
 const name = (c: City): string => `${c.name}, ${countryOf(c).name}`;
@@ -55,7 +60,7 @@ function routeButtons(ctx: TravelCtx, only?: Mode): TPanel['buttons'] {
     const f = fareFor(t, t.where, r.c.id, r.mode, ctx.now);
     if (!f) continue;
     const head = `${MODE_INFO[r.mode].icon} ${r.c.name}, ${countryOf(r.c).name}  ·  ${TIERS[r.c.tier].name}`;
-    out.push(r.lock ? { id: `locked:${r.c.id}`, label: `🔒 ${head}  ·  ${r.lock}`, disabled: true } : { id: `go:${r.c.id}:${r.mode}`, label: `${head}  ·  ${quote(t.where, r.c.id, r.mode)?.km} km  ·  ${hrs(f.hours)}  ·  ${f.pass ? 'PASS' : fmt(f.fare)}`, cls: 'go', disabled: ctx.w.money < f.fare });
+    out.push(r.lock ? { id: `locked:${r.c.id}`, label: `🔒 ${head}  ·  ${r.lock}`, disabled: true } : { id: `go:${r.c.id}:${r.mode}`, label: `${head}  ·  ${quote(t.where, r.c.id, r.mode)?.km} km  ·  ${hrs(f.hours)} (arrive ${gameWhen(ctx.now + f.hours * 60_000)})  ·  ${f.pass ? 'PASS' : fmt(f.fare)}`, cls: 'go', disabled: ctx.w.money < f.fare });
   }
   if (n > 0) out.push({ id: `pg:${n - 1}`, label: '◀ Earlier in the list' });
   if ((n + 1) * PAGE < rows.length) out.push({ id: `pg:${n + 1}`, label: `More… (${rows.length - (n + 1) * PAGE} further)` });
@@ -82,7 +87,7 @@ export function awayPanel(ctx: TravelCtx, page: 'hub' | 'travel' = 'hub'): TPane
     const to = cityOf(t.trip.to) as City;
     const left = Math.max(0, (t.trip.arrive - now) / 60_000);
     const pct = Math.round(progress(t, now) * 100);
-    return { id: 'travel:transit', title: `${MODE_INFO[t.trip.mode].icon} ${MODE_INFO[t.trip.mode].name.toUpperCase()}  ·  ${from.name} → ${to.name}`, lines: [`${'█'.repeat(Math.floor(pct / 5))}${'░'.repeat(20 - Math.floor(pct / 5))}  ${pct}%`, `Arriving in ${hrs(left)} of game time. Your needs keep ticking: eat and rest when you get there.`, status(w)], buttons: [] };
+    return { id: 'travel:transit', title: `${MODE_INFO[t.trip.mode].icon} ${MODE_INFO[t.trip.mode].name.toUpperCase()}  ·  ${from.name} → ${to.name}`, lines: [`${'█'.repeat(Math.floor(pct / 5))}${'░'.repeat(20 - Math.floor(pct / 5))}  ${pct}%`, `Arriving in ${hrs(left)} of game time, at ${gameWhen(t.trip.arrive)} (it is ${gameWhen(now)} now). Your needs keep ticking: eat and rest when you get there.`, status(w)], buttons: [] };
   }
   const c = cityOf(t.where) as City;
   if (page === 'travel') return { id: 'travel:travel', title: `TRAVEL FROM ${c.name.toUpperCase()}`, lines: [status(w), 'Pick a destination and how to get there.'], buttons: [...routeButtons(ctx), { id: 'page:hub', label: 'Back' }] };

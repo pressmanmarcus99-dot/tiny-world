@@ -137,3 +137,14 @@ test('a damaged save is cleaned', () => {
   assert.deepEqual(c.visited, ['harborview', 'solis']);
   assert.equal(c.trips, 0);
 });
+
+import { gameWhen, hrs as hrsText } from '../src/watch/travelPanels';
+import { CAL_START } from '../src/watch/calendar';
+test('journey times read in game hours, days and calendar time', () => {
+  assert.equal(hrsText(0.5), '30 min');
+  assert.equal(hrsText(5.25), '5.3 h');
+  assert.equal(hrsText(30), '1 d 6 h');
+  const t = CAL_START + 6 * 60_000; // 6 am on the first day
+  assert.match(gameWhen(t), /6:00 am$/);
+  assert.match(gameWhen(t + 9.5 * 60_000), /3:30 pm$/, 'nine and a half game hours is nine and a half real minutes');
+});

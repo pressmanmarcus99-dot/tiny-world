@@ -312,6 +312,7 @@ lay('central', 1, 236, [it('apt1', 'apartments', 'Parkview Apartments', 26, 16, 
 lay('central', -1, 240, [it('apt3', 'apartments', 'Central Court', 26, 16, 18, 0xb8a090, { units: 8 }), it('apt4', 'apartments', 'The Elms', 26, 16, 14, 0xc4b49a, { units: 8 })], 6);
 
 // ---- Stadium Drive: the stadium, the venues, the boxing gym and the sports centre
+lay('stadium', 1, 140, [it('casino', 'motor', 'Lucky Strike Casino', 24, 15, 7, 0x7a1a3a, { arch: 'casino' })], 6);
 lay('stadium', 1, 200, [it('sportsstore', 'motor', 'Home Run Sports', 20, 13, 5, 0xd8402a, { arch: 'sports' })], 6);
 lay('stadium', 1, 270, [it('stadium', 'stadium', 'GRAND PRIX STADIUM', 60, 34, 16, 0x9aa0aa)], 8);
 lay('stadium', -1, 60, [it('arena', 'arena', 'BOXING GYM', 32, 26, 13, 0x6b4a8a), it('pitch', 'venue', 'SOCCER STADIUM', 28, 28, 12, 0x2f6fb0, { sport: 'soccer' }), it('hoops', 'venue', 'HOOPS ARENA', 24, 22, 11, 0xb4552d, { sport: 'basketball' })], 8);

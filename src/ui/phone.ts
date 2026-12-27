@@ -842,10 +842,10 @@ export class PhoneUi {
     box.replaceChildren();
     box.append(el('div', 'p-empty', `You have ${money(m.money)}.`));
     const card = el('div', 'p-card');
-    card.append(el('b', '', '📺 Live TV Ticket'), el('div', 'm', 'Sports Center on every TV you own, and as an app on your phone: baseball, soccer, football and basketball, live. One real season shared with every player. Bet on games and build parlays.'));
-    const b = el('button', '', m.ticket ? 'Owned ✓' : `Buy ${money(m.price)}`);
+    card.append(el('b', '', '📺 Live TV Ticket'), el('div', 'm', `Sports Center on every TV you own, and as an app on your phone: baseball, soccer, football and basketball, live. One real season shared with every player. Bet on games and build parlays. A subscription: ${money(m.price)} each game week (7 game days), taken automatically. If you cannot pay, it ends.`));
+    const b = el('button', '', m.ticket ? 'Subscribed ✓ · tap to cancel' : `Subscribe ${money(m.price)} / week`);
     b.dataset.store = 'ticket';
-    b.disabled = m.ticket || m.money < m.price;
+    b.disabled = !m.ticket && m.money < m.price;
     b.addEventListener('click', () => this.onStore('ticket'));
     card.append(b);
     box.append(card);

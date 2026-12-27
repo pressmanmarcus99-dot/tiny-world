@@ -57,3 +57,30 @@ test('bets survive saving and loading', () => {
   assert.equal(b.data.slips[0].legs[0].pick, 'over');
   assert.ok(ROUNDS > 0);
 });
+
+import { DAY_MS } from '../src/watch/gameClock';
+test('the Live TV Ticket is a weekly subscription: billed each game week, lapses when you cannot pay, can be cancelled', () => {
+  const w = new Wallet();
+  w.data.money = 100;
+  const t0 = 50 * 7 * DAY_MS;
+  assert.equal(w.buyTicket(t0), true);
+  assert.equal(w.money, 100 - TICKET_PRICE);
+  assert.equal(w.billTicket(t0 + 3 * DAY_MS), null, 'same week: nothing due');
+  assert.equal(w.billTicket(t0 + 7 * DAY_MS), 'paid');
+  assert.equal(w.money, 100 - 2 * TICKET_PRICE);
+  w.data.money = TICKET_PRICE - 1;
+  assert.equal(w.billTicket(t0 + 14 * DAY_MS), 'lapsed');
+  assert.equal(w.data.ticket, false);
+  w.data.money = 500;
+  w.buyTicket(t0 + 20 * DAY_MS);
+  w.cancelTicket();
+  assert.equal(w.billTicket(t0 + 100 * DAY_MS), null);
+  assert.equal(w.data.ticket, false);
+  // old one-off tickets: the first bill only starts the clock
+  const o = new Wallet();
+  o.data.ticket = true;
+  o.data.money = 50;
+  assert.equal(o.billTicket(t0), null);
+  assert.equal(o.money, 50);
+  assert.equal(o.billTicket(t0 + 7 * DAY_MS), 'paid');
+});

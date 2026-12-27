@@ -117,6 +117,7 @@ export function motorPanel(arch: string, title: string, ctx: MotorCtx): MotorPan
   if (arch === 'mods') return modPanel(title, ctx, status);
   if (arch === 'tackle') return tacklePanel(title, ctx);
   if (arch === 'sports') return sportsPanel(title, ctx);
+  if (arch === 'casino') return { id: 'motor:casino', title: title.toUpperCase(), lines: ['Blackjack, roulette and video poker. Walk in through the door and press E at a table or machine. Play with money you can afford to lose: the house always has the edge.', `Balance ${fmt(w.money)}`], buttons: [{ id: 'close', label: 'Leave' }] };
   const nearCur = !!cur && ctx.near(cur);
   const fill = cur ? fillCost(cur) : { units: 0, cost: 0 };
   const m = cur ? modelOf(cur.model) : undefined;

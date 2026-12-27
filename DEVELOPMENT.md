@@ -586,3 +586,18 @@ Honest limits: delivery, transit, and the other driving shifts themselves still 
 - `ParkClient` now draws into the town's view through a translated renderer, uses a `LocalWalker` (park coordinates over the real walker), and only claims keys when they mean something in the park (Space with a ball or in a game, Q with a ball, X/Z/K football only, J jumps, digits only on the mound, C/V only at the plate). E opens scoreboards and Sam/Dave, F sits on benches, when you are near them.
 - The `park` WatchState and the `enterPark()` building door are gone; `enterPark()` is now a dev helper that puts you inside the gate.
 - Honest limits: the town minimap shows the park but there are no road signs to it yet; the old Stadium Drive door is gone.
+
+## v0.50.0 — Journeys on the game clock
+- Destination lists show the journey length (minutes / hours / days) and the game date and time you would arrive; the in-transit panel and the conductor/captain show the arrival date and clock time next to the time left. All times were already game-clock ms (1 real minute = 1 game hour); this makes them readable in game time. `hrs` and `gameWhen` are exported from travelPanels.
+- Merged ChatGPT's checkpoint 68 (renderer uniform copies, DOM.Iterable in tsconfig). Its park avatar fix was already in (the park now draws your own avatar at the park origin).
+
+## v0.51.0 — Live TV Ticket is a weekly subscription
+- $25 per game week (7 game days) instead of a $250 one-off. The first week is paid when you subscribe, then it is billed automatically (up to 4 missed weeks at once). If you cannot pay it ends (toast). The phone store button cancels it. Tickets bought before this are grandfathered: the current week is free, billing starts the week after (`ticketWeek` null → set on the first bill).
+- Ads in park games: after a football/baseball score or the end of a game you are playing in, the usual commercial (unskippable, Ad-Free Pass removes it) can play after the banner, at most once per `AD_COOLDOWN` (2.5 min). Honest limit: the game keeps running for everyone else while your ad plays.
+
+## v0.52.0 — Lucky Strike Casino
+- `src/watch/casino.ts`: pure rules over an injected RNG. Blackjack (3:2 naturals, dealer stands on all 17s, hit/stand/double, no split or insurance), single-zero roulette (all standard bets), Jacks-or-Better 9/6 video poker. Not Texas hold'em; there is no multiplayer poker.
+- `src/watch/casinoPanels.ts`: the three table panels and their actions (chips $5-$500). Leaving mid-hand plays it out (stand / draw).
+- Building `casino` on Stadium Drive (`arch: 'casino'`, `BLDS` entry, `casinoFloor` in scape.ts): 4 tables with dealers and 4 machines, felt, wheel, cabinets, neon.
+- Honest limit: money and dealing are client side like every shop, so it is not tamper-proof and not shared between players.
+- Tests: `tests/casino.test.ts`, a casino test in `tests/scape.test.ts`; browser check `scripts/e2e-casino.mjs`.

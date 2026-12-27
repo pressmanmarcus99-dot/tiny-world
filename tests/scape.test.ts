@@ -137,9 +137,18 @@ test('shops are the same everywhere but named and priced by tier', () => {
 test("Harborview's motor businesses and terminals are rooms with a desk that opens their panel, a door out, and something to see or sit on", () => {
   for (const b of BLDS) {
     const s = buildScape('shop', 1, cityOf('harborview')!, false, `bld:${b.id}`);
-    assert.ok(s.spots.some((p) => p.data === 'bld' && p.kind === 'panel'), `${b.id} desk`);
+    const casino = b.id === 'casino'; // tables and machines instead of a desk
+    assert.ok(s.spots.some((p) => (casino ? p.data?.startsWith('casino:') : p.data === 'bld') && p.kind === 'panel'), `${b.id} desk`);
     assert.ok(s.spots.some((p) => p.data === 'leave'), `${b.id} door`);
-    assert.ok(s.spots.some((p) => p.kind === 'seat' || p.kind === 'sight'), `${b.id} has something to look at`);
+    assert.ok(casino || s.spots.some((p) => p.kind === 'seat' || p.kind === 'sight'), `${b.id} has something to look at`);
   }
   assert.ok(buildScape('shop', 1, cityOf('harborview')!, false, 'bld:dealer').spots.filter((p) => p.id.startsWith('car')).length >= 4);
+});
+
+test('the casino has blackjack and roulette tables with dealers, and video poker machines, all reachable', () => {
+  const s = buildScape('shop', 1, cityOf('harborview')!, false, 'bld:casino');
+  for (const g of ['bj', 'rl', 'vp']) assert.ok(s.spots.some((p) => p.data === `casino:${g}`), g);
+  assert.ok(s.staff.length >= 4);
+  for (const p of s.spots) assert.ok(walkable(s, p.x, p.y), `${p.id} is a place you can stand`);
+  assert.ok(walkable(s, s.start.x, s.start.y));
 });

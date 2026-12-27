@@ -62,9 +62,11 @@ import { CITIES, cityOf, HOME_CITY, MODE_INFO } from './geo';
 import { districtOf, styleOf } from './district';
 import { CAR_MODELS, COLORS, newCar, seatsOf, valueOf as carValue } from './cars';
 import { atHome, boarding, noteWorth, evict as evictHome, payRent, rentDue, tickTrip } from './travel';
-import { awayPanel, jobsPanel, transitPanel, travelAction } from './travelPanels';
+import { awayPanel, gameWhen, hrs, jobsPanel, transitPanel, travelAction } from './travelPanels';
 import { BLDS, EAT_IN, MENUS, ROAD, buildScape, menuPrice, nearestSpot, scapeMesh, staffAt, walkable, type Scape, type Spot } from './scape';
 import { motorAction, motorPanel } from './motorPanels';
+import { casinoAction, casinoPanel, newCasinoState, type CasinoGame } from './casinoPanels';
+import { seeded } from './casino';
 import { newState as newCarState, spawnSpot, step as stepCar, type CarState } from './townCar';
 import { PARK_ORIGIN, inParkZone } from './city';
 import { GATE } from './parkGames';
@@ -550,7 +552,7 @@ export class WatchMode {
       avatarMesh: (c, p, i) => this.avatarMesh(c, p, i),
       drawYou: (m, pose) => {
         const me = this.world.you.id;
-        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), mat4Multiply(mat4Translation(PARK_ORIGIN.x, PARK_ORIGIN.y, 0), m), { spec: 0.1 });
+        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), m, { spec: 0.1 });
       },
       get wallet() {
         return self.wallet;
@@ -572,6 +574,7 @@ export class WatchMode {
     this.park = new ParkClient({
       game,
       walker: new LocalWalker(this.walker),
+      onBreak: () => this.adBreak(() => undefined),
       gear: () => ({ shoes: this.wallet.look(this.world.you.id).shoes, bat: this.wallet.data.bat }),
       avatarMesh: (c, p, i) => this.avatarMesh(c, p, i),
       drawYou: (m, pose) => {
@@ -986,11 +989,13 @@ export class WatchMode {
   private storeAction(id: string): void {
     this.storeMsg = '';
     if (id === 'ticket') {
-      if (this.wallet.data.ticket) this.storeMsg = 'You already own the Live TV Ticket.';
-      else if (!this.wallet.buyTicket()) this.storeMsg = 'Not enough money.';
+      if (this.wallet.data.ticket) {
+        this.wallet.cancelTicket();
+        this.storeMsg = 'Live TV Ticket cancelled. Sports Center is locked again.';
+      } else if (!this.wallet.buyTicket(this.clockNow())) this.storeMsg = 'Not enough money.';
       else {
-        this.storeMsg = 'Live TV Ticket bought! Sports Center is now on your phone and on every TV you own (change channel with the arrow keys).';
-        this.ui.toast('Live TV Ticket bought: Sports Center unlocked.', 4000);
+        this.storeMsg = `Live TV Ticket subscribed: $${TICKET_PRICE} a game week, first week paid. Sports Center is now on your phone and on every TV you own (change channel with the arrow keys).`;
+        this.ui.toast('Live TV Ticket: Sports Center unlocked.', 4000);
       }
     }
     if (id === 'adfree') {
@@ -1998,6 +2003,29 @@ export class WatchMode {
     this.motorShow(b);
   }
   private motorAt = '';
+
+  // ------------------------------------------------------------------ casino
+  private casino = newCasinoState();
+  private casinoRnd = seeded((Date.now() ^ 0x5bd1e995) >>> 0);
+  private casinoShow(g: CasinoGame): void {
+    this.casinoSettle();
+    this.ui.showPanel(casinoPanel(g, this.casino, this.wallet));
+  }
+  /** Leaving a table mid-hand plays it out: blackjack stands, video poker draws what you did not hold. */
+  private casinoSettle(): void {
+    const c = this.casino;
+    if (c.bj && !c.bj.done) casinoAction('bj', 'stand', c, this.wallet, this.casinoRnd);
+    if (c.vp && !c.vp.drawn) casinoAction('vp', 'draw', c, this.wallet, this.casinoRnd);
+  }
+  private casinoDo(g: CasinoGame, id: string): void {
+    if (id === 'close') {
+      this.casinoSettle();
+      return this.ui.hidePanel();
+    }
+    const t = casinoAction(g, id, this.casino, this.wallet, this.casinoRnd);
+    if (t) this.ui.toast(t, 2600);
+    this.ui.showPanel(casinoPanel(g, this.casino, this.wallet));
+  }
   private drvPrompt = '';
 
   // ------------------------------------------------------------------ travel
@@ -2111,7 +2139,7 @@ export class WatchMode {
       lines = [c ? `"${c.blurb}"` : '', `"Try ${c?.acts[0]?.name.toLowerCase() ?? 'the café'}: everybody does."`];
     } else if (t.trip) {
       const left = Math.max(0, (t.trip.arrive - now) / 60_000);
-      lines = [`"Welcome aboard. We are bound for ${cityOf(t.trip.to)?.name}, ${Math.round(((now - t.trip.depart) / (t.trip.arrive - t.trip.depart)) * 100)}% of the way there."`, `"We should arrive in about ${left < 1 ? Math.round(left * 60) + ' minutes' : left.toFixed(1) + ' hours'} of game time. Eat, sleep, enjoy the view."`];
+      lines = [`"Welcome aboard. We are bound for ${cityOf(t.trip.to)?.name}, ${Math.round(((now - t.trip.depart) / (t.trip.arrive - t.trip.depart)) * 100)}% of the way there."`, `"We should arrive at ${gameWhen(t.trip.arrive)}, in about ${hrs(left)} of game time. Eat, sleep, enjoy the view."`];
     } else lines = ['"Safe travels!"'];
     this.ui.showPanel({ id: 'travel:info', title: spot.label.toUpperCase(), lines, buttons: [{ id: 'close', label: 'Thanks' }] });
     this.awayKind = 'none';
@@ -2149,6 +2177,7 @@ export class WatchMode {
       if (d === 'jobs') return this.jobsShow();
       if (d.startsWith('lot:')) return this.lotPanel(Number(d.slice(4)), sp);
       if (d.startsWith('shop:')) return this.setShop(d.slice(5));
+      if (d.startsWith('casino:')) return this.casinoShow(d.slice(7) as CasinoGame);
       if (d === 'bld' && this.bld) return this.showPlace(this.bld);
       if (d === 'leave' && this.bld) return this.leaveBld();
       if (d === 'leave') return this.setShop(null);
@@ -2208,6 +2237,7 @@ export class WatchMode {
     this.ui.toast(id ? `You step into ${sc?.title ?? 'the shop'}. Sit down, or order at the counter.` : 'Back on the plaza.', 2400);
   }
   private leaveBld(): void {
+    this.casinoSettle();
     this.bld = null;
     this.ui.hidePanel();
     this.openTown(this.townReturn ?? undefined);
@@ -2254,7 +2284,7 @@ export class WatchMode {
     this.awayPage = 'hub';
     this.awayKind = 'none';
     this.scapeFor();
-    this.ui.toast(this.bld ? 'Walk up to the desk and press E.' : t.trip ? 'Welcome aboard. Walk about, take a seat, order a meal or find a bunk to sleep in.' : `Welcome to ${cityOf(t.where)?.name}. Walk up to the doors and signs and press E.`, 4000);
+    this.ui.toast(this.bld === 'casino' ? 'Walk up to a table or a machine and press E.' : this.bld ? 'Walk up to the desk and press E.' : t.trip ? 'Welcome aboard. Walk about, take a seat, order a meal or find a bunk to sleep in.' : `Welcome to ${cityOf(t.where)?.name}. Walk up to the doors and signs and press E.`, 4000);
   }
   /** Journeys, rent and arrivals, once per frame. */
   private worthTimer = 0;
@@ -2287,6 +2317,9 @@ export class WatchMode {
         this.enterAway();
       }
     }
+    const bill = this.wallet.billTicket(now);
+    if (bill === 'lapsed') this.ui.toast(`You could not pay the $${TICKET_PRICE} Live TV Ticket: the subscription has ended.`, 5000);
+    else if (bill === 'paid') this.ui.toast(`Live TV Ticket: $${TICKET_PRICE} paid for the week.`, 2500);
     const rent = rentDue(t, now);
     if (rent.days > 0) {
       if (this.wallet.spend(rent.due)) payRent(t, now);
@@ -3231,6 +3264,7 @@ export class WatchMode {
   private panelAction(id: string): void {
     const kind = this.ui.panelKind;
     const w = this.wallet;
+    if (kind.startsWith('casino:')) return this.casinoDo(kind.slice(7) as CasinoGame, id);
     if (id === 'close') return this.ui.hidePanel();
     if (kind === 'store') return this.fittingAction(id);
     if (kind.startsWith('biz:')) return this.bizAction(kind.slice(4), id);

@@ -54,6 +54,8 @@ export interface ParkCtx {
   net: WorldClient;
   /** The shoes you wear, and your best bat (0 = the park's wooden bat): from the sports store. */
   gear?: () => { shoes: string; bat: number };
+  /** A natural break in a game you are playing (a score in football or baseball, or the end): the game may show a commercial. */
+  onBreak?: () => void;
   season(): Season;
 }
 
@@ -94,6 +96,7 @@ export class ParkClient {
   private myDive: { t: number } | null = null;
   private lies = new Map<number, number>();
   private coinT = 0;
+  private breakT = 0;
   /** Jumps in progress by everyone (J): id -> {t, peak}. */
   private jumps = new Map<number, { t: number; peak: number }>();
   /** Where the next pitch is aimed: px -1..1 across the plate, pz 0..1 low..high (keys 1-9 like a number pad). */
@@ -556,6 +559,7 @@ export class ParkClient {
     wk.z = this.jumpZ(this.me);
     for (const [id, v] of this.lies) if ((this.lies.set(id, v - dt), v - dt <= 0)) this.lies.delete(id);
     if (this.coinT > 0) this.coinT -= dt;
+    if (this.breakT > 0 && (this.breakT -= dt) <= 0) this.ctx.onBreak?.();
     if (this.charge) {
       this.charge.t += dt;
       if (this.balls[this.charge.held].h !== this.me) this.charge = null;
@@ -711,6 +715,7 @@ export class ParkClient {
         else if (e.sport === 'football') this.banner = e.fg ? 'FIELD GOAL!' : 'TOUCHDOWN!';
         else this.banner = pts >= 4 ? 'GRAND SLAM!' : `${pts} RUN${pts > 1 ? 'S' : ''} SCORE!`;
         this.bannerT = 2.6;
+        if (e.sport !== 'basket' && this.myTeam(e.sport as Sport)) this.breakT = 3.2;
         break;
       }
       case 'homerun':
@@ -788,6 +793,7 @@ export class ParkClient {
       case 'end':
         this.banner = 'GAME OVER';
         this.bannerT = 3;
+        if (SPORTS.some((s) => !!this.myTeam(s))) this.breakT = 3.5;
         this.cheer(0.3, 3);
         break;
     }
