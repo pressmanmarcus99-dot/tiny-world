@@ -576,7 +576,7 @@ export class WatchMode {
       avatarMesh: (c, p, i) => this.avatarMesh(c, p, i),
       drawYou: (m, pose) => {
         const me = this.world.you.id;
-        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), m, { spec: 0.1 });
+        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), mat4Multiply(mat4Translation(PARK_ORIGIN.x, PARK_ORIGIN.y, 0), m), { spec: 0.1 });
       },
       panel: (spec) => this.ui.showPanel(spec),
       closePanel: () => this.ui.hidePanel(),
