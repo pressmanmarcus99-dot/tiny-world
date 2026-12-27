@@ -413,6 +413,21 @@ test('Sam waits for an invitation and stops when asked', () => {
   assert.deepEqual(last.sam,[]);
 });
 
+
+test('all three sports can start with one human and no bot fill', () => {
+  for (const sport of ['football', 'baseball', 'basket'] as const) {
+    const t = mk();
+    t.add(1, sport === 'baseball' ? BATTER_BOX.x : sport === 'basket' ? 48 : FOOT_MID.x, sport === 'baseball' ? BATTER_BOX.y : sport === 'basket' ? 32 : FOOT_MID.y);
+    t.sim.msg(1, { a: 'team', sport, team: 'A' });
+    t.sim.msg(1, { a: 'start', sport });
+    assert.equal(t.sim.stage(sport), 'play', `${sport} starts without an opponent or bots`);
+    assert.equal(t.sim.roster[sport].size, 1);
+    assert.equal(t.sim.roster[sport].has(1), true);
+    assert.equal(t.sim.snapshot(1), undefined);
+    if (sport === 'baseball') assert.equal(t.sim.bb.pitcher, 1, 'solo player can pitch and bat');
+  }
+});
+
 test('bot fill adds computer players to both teams and can be switched off', () => {
   const t=mk(); t.add(1,FOOT_MID.x,FOOT_MID.y);
   t.sim.msg(1,{a:'team',sport:'football',team:'A'});
