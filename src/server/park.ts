@@ -97,6 +97,7 @@ export class ParkSim {
     private readonly send: Send,
     private readonly who: (id: number) => ParkPerson | null,
     private readonly rng: () => number = Math.random,
+    private readonly placePlayer: (id: number, x: number, y: number, yaw: number) => void = () => {},
   ) {}
 
   /** A person in the park: a real player (their position comes from the world) or Sam, the park regular who plays catch with you. */
@@ -221,7 +222,12 @@ export class ParkSim {
             baseball: ['Batter','Pitcher','Catcher','First Base','Second Base','Shortstop','Outfield'],
             basket: ['Point Guard','Shooting Guard','Small Forward','Power Forward','Center'],
           };
-          if (allowed[sport].includes(m.role)) { this.roles[sport].set(id, m.role); this.say(`${this.person(id)?.name ?? 'Player'} assigned to ${m.role}.`, sport); }
+          if (allowed[sport].includes(m.role)) {
+            this.roles[sport].set(id, m.role);
+            this.placeInRole(id, sport);
+            if (sport === 'baseball' && this.bb.st === 'play') this.bbRoles();
+            this.say(`${this.person(id)?.name ?? 'Player'} assigned to ${m.role} and moved into position.`, sport);
+          }
         }
         break;
       case 'botFill':
@@ -251,6 +257,55 @@ export class ParkSim {
   private ballOf(s: Sport): Ball {
     return this.balls[s];
   }
+  /** Put a player or computer-controlled teammate at the real playing position for their selected role. */
+  private placeInRole(id: number, sport: Sport): void {
+    const p = this.person(id);
+    const team = this.team(id, sport);
+    if (!p || !team) return;
+    let x = p.x, y = p.y, yaw = p.yaw;
+    if (sport === 'football') {
+      const dir = team === 'A' ? 1 : -1;
+      const lane = (Math.abs(id) % 3) - 1;
+      const los = this.fb.los;
+      const role = this.roles.football.get(id) ?? '';
+      if (role === 'Center') { x = los.x - dir * 0.7; y = los.y; }
+      else if (role === 'QB') { x = los.x - dir * 4.2; y = los.y; }
+      else if (role === 'RB') { x = los.x - dir * 2.2; y = los.y + 2.4; }
+      else if (role === 'WR') { x = los.x + dir * 1.8; y = los.y + lane * 6; }
+      else if (role === 'LB') { x = los.x + dir * 2.4; y = los.y + lane * 4; }
+      else if (role === 'DB') { x = los.x + dir * 6; y = los.y + lane * 5; }
+      yaw = dir > 0 ? 0 : Math.PI;
+    } else if (sport === 'baseball') {
+      const role = this.roles.baseball.get(id) ?? '';
+      const batting: Team = this.bb.top ? 'A' : 'B';
+      if (id === this.bb.batter || (role === 'Batter' && team === batting)) {
+        x = BATTER_BOX.x; y = BATTER_BOX.y; yaw = Math.PI / 2;
+      } else if (role === 'Pitcher') { x = MOUND.x; y = MOUND.y; yaw = -Math.PI / 2; }
+      else if (role === 'Catcher') { x = DIA.hx; y = DIA.hy - 3.1; yaw = Math.PI / 2; }
+      else if (role === 'First Base') { x = BASES[0].x; y = BASES[0].y; yaw = -Math.PI / 2; }
+      else if (role === 'Second Base') { x = DIA.hx; y = DIA.hy + DIA.b * 2; yaw = -Math.PI / 2; }
+      else if (role === 'Shortstop') { x = DIA.hx - 7; y = DIA.hy + DIA.b * 1.25; yaw = -Math.PI / 2; }
+      else if (role === 'Outfield') { x = DIA.hx + (team === 'A' ? 17 : -17); y = DIA.hy + 25; yaw = -Math.PI / 2; }
+      else { x = team === batting ? BATTER_BOX.x - 4 : BASES[0].x; y = team === batting ? BATTER_BOX.y - 3 : BASES[0].y; }
+    } else {
+      const role = this.roles.basket.get(id) ?? '';
+      const hoop = HOOPS[team];
+      const dir = team === 'A' ? 1 : -1;
+      if (role === 'Point Guard') { x = COURT_C.x - dir * 5; y = COURT_C.y; }
+      else if (role === 'Shooting Guard') { x = COURT_C.x - dir; y = COURT_C.y - 4.5; }
+      else if (role === 'Small Forward') { x = COURT_C.x - dir; y = COURT_C.y + 4.5; }
+      else if (role === 'Power Forward') { x = hoop.x - dir * 5; y = hoop.y + 3; }
+      else { x = hoop.x - dir * 3.5; y = hoop.y; }
+      yaw = team === 'A' ? 0 : Math.PI;
+    }
+    if (id < 0) { p.x = x; p.y = y; p.yaw = yaw; }
+    else this.placePlayer(id, x, y, yaw);
+  }
+
+  private positionRoster(sport: Sport): void {
+    for (const [id] of this.roster[sport]) this.placeInRole(id, sport);
+  }
+
   private prepareSnap(): void {
     const f = this.fb;
     const offense = [...this.roster.football].filter(([, team]) => team === f.poss).map(([id]) => id);
@@ -298,13 +353,16 @@ export class ParkSim {
     this.resetGame(s);
     this.setStage(s, 'play');
     if (s === 'football') {
+      this.positionRoster('football');
       const winner: Team = this.rng() <= 0.5 ? 'A' : 'B';
       this.say(`Coin toss: ${TEAM_NAME[winner]} win and choose to receive. Kickoff!`, s);
       this.kickoff(winner);
     } else if (s === 'baseball') {
       this.bbNextBatter();
+      this.positionRoster('baseball');
       this.say(`Baseball: ${DIA.innings} innings. Red bats first.`, s);
     } else {
+      this.positionRoster('basket');
       this.put(this.balls.basket, COURT.x0 + (COURT.x1 - COURT.x0) / 2, 32);
       this.bk.restrict = 'A';
       this.bk.restrictT = 12;
@@ -1060,7 +1118,7 @@ export class ParkSim {
 
   /** Role-aware bots chase live balls, cover positions, pass, tackle, pitch and field. */
   private sportBotsTick(dt: number): void {
-    const move=(b:Bot,x:number,y:number,speed=4.2)=>{const dx=x-b.x,dy=y-b.y,d=Math.hypot(dx,dy);if(d>.14){const k=Math.min(1,speed*dt/d);b.x+=dx*k;b.y+=dy*k;b.yaw=Math.atan2(dy,dx);}};
+    const move=(b:Bot,x:number,y:number,speed=2.5)=>{const dx=x-b.x,dy=y-b.y,d=Math.hypot(dx,dy);if(d>.14){const k=Math.min(1,speed*dt/d);b.x+=dx*k;b.y+=dy*k;b.yaw=Math.atan2(dy,dx);}};
     const landing=(v:Ball)=>{const disc=v.vz*v.vz+19.6*(v.z-BALL_R[v.k]);const t=Math.max(0,(v.vz+Math.sqrt(Math.max(0,disc)))/9.8);return{x:v.x+v.vx*t*.9,y:v.y+v.vy*t*.9};};
     for(const b of this.sportBots){
       const s=SPORTS.find(x=>this.roster[x].has(b.id));if(!s||this.stage(s)!=='play')continue;
@@ -1069,39 +1127,39 @@ export class ParkSim {
       if(s==='football'){
         const f=this.fb,dir=team==='A'?1:-1,off=team===f.poss;
         if(!f.live&&!f.air&&!f.kickoff){
-          if(off&&b.id===f.snapper){move(b,ball.x,ball.y,4.8);if(ball.h===b.id&&this.cool('botsnap'+b.id,.8))this.act(b.id,b,{a:'act',mode:'snap',power:.65});}
+          if(off&&b.id===f.snapper){move(b,ball.x,ball.y,2.8);if(ball.h===b.id&&this.cool('botsnap'+b.id,2.4))this.act(b.id,b,{a:'act',mode:'snap',power:.65});}
           else if(off&&role==='QB')move(b,f.los.x-dir*3.2,f.los.y);
           else{const lane=(Math.abs(b.id)%3)-1;move(b,f.los.x+(off?-dir*.3:dir*1.8),f.los.y+lane*(role==='WR'?8:4));}
         }else if(ball.h===b.id){
           if(f.live&&role==='QB'){
             const rec=[...this.roster.football].filter(([id,t])=>t===team&&id!==b.id&&['WR','RB','DB'].includes(this.roles.football.get(id)??'')).map(([id])=>this.person(id)).filter((p):p is ParkPerson=>!!p).sort((x,y)=>Math.hypot(x.x-b.x,x.y-b.y)-Math.hypot(y.x-b.x,y.y-b.y))[0];
-            if(rec&&this.cool('botpass'+b.id,1.7))this.act(b.id,b,{a:'act',power:.68,tx:rec.x+dir*3,ty:rec.y});
-            else move(b,team==='A'?FOOT.goalRed-1:FOOT.goalBlue+1,b.y,4.8);
-          }else if(f.live)move(b,team==='A'?FOOT.goalRed-1:FOOT.goalBlue+1,b.y,5);
+            if(rec&&this.cool('botpass'+b.id,3.8))this.act(b.id,b,{a:'act',power:.68,tx:rec.x+dir*3,ty:rec.y});
+            else move(b,team==='A'?FOOT.goalRed-1:FOOT.goalBlue+1,b.y,2.8);
+          }else if(f.live)move(b,team==='A'?FOOT.goalRed-1:FOOT.goalBlue+1,b.y,2.8);
         }else if(holder&&!own){
-          move(b,holder.x,holder.y,5.4);if(Math.hypot(holder.x-b.x,holder.y-b.y)<1.8&&this.cool('bottackle'+b.id,.7))this.footballAction(b.id,b,false);
+          move(b,holder.x,holder.y,3.0);if(Math.hypot(holder.x-b.x,holder.y-b.y)<1.8&&this.cool('bottackle'+b.id,1.25))this.footballAction(b.id,b,false);
         }else if(holder&&own){const lane=(Math.abs(b.id)%3)-1;move(b,holder.x+dir*(role==='WR'?8:4.5),holder.y+lane*4);}
-        else if(f.live||f.air||f.kickoff)move(b,aim.x,aim.y,5.4);
+        else if(f.live||f.air||f.kickoff)move(b,aim.x,aim.y,3.0);
         else{const lane=(Math.abs(b.id)%3)-1;move(b,f.los.x+(off?-dir*2:dir*2),f.los.y+lane*4);}
       }else if(s==='basket'){
         if(ball.h===b.id){const hoop=HOOPS[team],d=Math.hypot(hoop.x-b.x,hoop.y-b.y);
           const mate=[...this.roster.basket].filter(([id,t])=>t===team&&id!==b.id).map(([id])=>this.person(id)).filter((p):p is ParkPerson=>!!p).sort((x,y)=>Math.hypot(hoop.x-x.x,hoop.y-x.y)-Math.hypot(hoop.x-y.x,hoop.y-y.y))[0];
-          if(d<14&&this.cool('botshot'+b.id,1.8))this.act(b.id,b,{a:'act',mode:'shoot',power:.58,tx:hoop.x,ty:hoop.y});
-          else if(mate&&d>18&&Math.hypot(hoop.x-mate.x,hoop.y-mate.y)+5<d&&this.cool('botpass'+b.id,2.5))this.act(b.id,b,{a:'act',power:.58,tx:mate.x,ty:mate.y});
-          else move(b,hoop.x-(team==='A'?2:-2),hoop.y,4.5);
-        }else if(!ball.h)move(b,aim.x,aim.y,5.2);
-        else if(!own){move(b,holder!.x,holder!.y,5);if(Math.hypot(holder!.x-b.x,holder!.y-b.y)<1.4&&this.cool('botsteal'+b.id,.9))this.steal(b.id,b);}
+          if(d<14&&this.cool('botshot'+b.id,3.2))this.act(b.id,b,{a:'act',mode:'shoot',power:.58,tx:hoop.x,ty:hoop.y});
+          else if(mate&&d>18&&Math.hypot(hoop.x-mate.x,hoop.y-mate.y)+5<d&&this.cool('botpass'+b.id,4.2))this.act(b.id,b,{a:'act',power:.58,tx:mate.x,ty:mate.y});
+          else move(b,hoop.x-(team==='A'?2:-2),hoop.y,2.6);
+        }else if(!ball.h)move(b,aim.x,aim.y,2.9);
+        else if(!own){move(b,holder!.x,holder!.y,2.8);if(Math.hypot(holder!.x-b.x,holder!.y-b.y)<1.4&&this.cool('botsteal'+b.id,1.7))this.steal(b.id,b);}
         else{const lane=(Math.abs(b.id)%3)-1;move(b,holder!.x+(team==='A'?1:-1)*5,holder!.y+lane*4.5);}
       }else{
         const batting:Team=this.bb.top?'A':'B',fielding=other(batting);
-        if(this.bb.batter===b.id){move(b,BATTER_BOX.x,BATTER_BOX.y,4);if(this.bb.phase==='pitch'&&ball.z>.25&&ball.z<1.9&&ball.y>DIA.hy+.25&&ball.y<DIA.hy+2.4&&Math.abs(ball.x-DIA.hx)<1.3&&this.cool('botswing'+b.id,.5))this.swing(b.id,b,'swing');}
-        else if(this.bb.pitcher===b.id&&this.bb.phase==='wait'){move(b,MOUND.x,MOUND.y,4.8);if(ball.h===b.id&&this.cool('botpitch'+b.id,1.2))this.pitch(b.id,ball,{x:b.x,y:b.y,z:1.5},.58);}
-        else if(this.bb.runners.some(r=>r.id===b.id)){const r=this.bb.runners.find(r=>r.id===b.id)!,base=BASES[Math.min(3,r.last)];move(b,base.x,base.y,5.2);}
+        if(this.bb.batter===b.id){move(b,BATTER_BOX.x,BATTER_BOX.y,4);if(this.bb.phase==='pitch'&&ball.z>.25&&ball.z<1.9&&ball.y>DIA.hy+.25&&ball.y<DIA.hy+2.4&&Math.abs(ball.x-DIA.hx)<1.3&&this.cool('botswing'+b.id,.8))this.swing(b.id,b,'swing');}
+        else if(this.bb.pitcher===b.id&&this.bb.phase==='wait'){move(b,MOUND.x,MOUND.y,2.8);if(ball.h===b.id&&this.cool('botpitch'+b.id,2.8))this.pitch(b.id,ball,{x:b.x,y:b.y,z:1.5},.58);}
+        else if(this.bb.runners.some(r=>r.id===b.id)){const r=this.bb.runners.find(r=>r.id===b.id)!,base=BASES[Math.min(3,r.last)];move(b,base.x,base.y,2.9);}
         else if(team===fielding){
-          if(this.bb.phase==='live'&&ball.h===b.id){const r=this.bb.runners.filter(r=>r.forced).sort((x,y)=>y.last-x.last)[0]??this.bb.runners[0],base=r?BASES[Math.min(3,r.last)]:MOUND;if(this.cool('botfieldthrow'+b.id,1.1))this.act(b.id,b,{a:'act',power:.62,tx:base.x,ty:base.y});}
+          if(this.bb.phase==='live'&&ball.h===b.id){const r=this.bb.runners.filter(r=>r.forced).sort((x,y)=>y.last-x.last)[0]??this.bb.runners[0],base=r?BASES[Math.min(3,r.last)]:MOUND;if(this.cool('botfieldthrow'+b.id,2.5))this.act(b.id,b,{a:'act',power:.62,tx:base.x,ty:base.y});}
           else{const fs=[...this.roster.baseball].filter(([,t])=>t===team).map(([id])=>this.person(id)).filter((p):p is ParkPerson=>!!p),chaser=fs.slice().sort((x,y)=>Math.hypot(x.x-aim.x,x.y-aim.y)-Math.hypot(y.x-aim.x,y.y-aim.y))[0];
             const spots:Record<string,{x:number;y:number}>={Pitcher:MOUND,Catcher:{x:DIA.hx,y:DIA.hy-3},'First Base':BASES[0],'Second Base':{x:(BASES[1].x+BASES[2].x)/2,y:(BASES[1].y+BASES[2].y)/2},Shortstop:{x:DIA.hx-7,y:DIA.hy+13},Outfield:{x:DIA.hx+(Math.abs(b.id)%2?17:-17),y:DIA.hy+25}},spot=spots[role]??spots['First Base'];
-            if(this.bb.phase==='live'&&!ball.h&&chaser?.id===b.id)move(b,aim.x,aim.y,5.5);else move(b,spot.x,spot.y,3.8);}
+            if(this.bb.phase==='live'&&!ball.h&&chaser?.id===b.id)move(b,aim.x,aim.y,3.0);else move(b,spot.x,spot.y,2.2);}
         }else move(b,b.home.x,b.home.y,2.8);
       }
     }
