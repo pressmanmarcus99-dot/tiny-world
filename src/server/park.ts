@@ -198,6 +198,11 @@ export class ParkSim {
         if (this.stage(sport) === 'play' && !this.roster[sport].has(id)) return void this.send(id, { type: 'pkEv', e: 'say', text: `A ${SPORT_NAME[sport]} game is under way. Wait for it to finish.` });
         for (const s of SPORTS) if (s !== sport && this.roster[s].delete(id)) this.rosterChanged(s);
         this.roster[sport].set(id, m.team);
+        if (!this.roles[sport].has(id)) {
+          const defaultRole: Record<Sport, string> = { football: 'QB', baseball: 'Batter', basket: 'Point Guard' };
+          this.roles[sport].set(id, defaultRole[sport]);
+        }
+        this.placeInRole(id, sport);
         this.rosterChanged(sport);
         break;
       }
@@ -224,6 +229,12 @@ export class ParkSim {
           };
           if (allowed[sport].includes(m.role)) {
             this.roles[sport].set(id, m.role);
+            if (sport === 'baseball' && this.bb.st === 'play' && this.bb.phase === 'wait') {
+              const batting: Team = this.bb.top ? 'A' : 'B';
+              const team = this.team(id, sport);
+              if (team === batting && m.role === 'Batter') this.bb.batter = id;
+              if (team !== batting && m.role === 'Pitcher') this.bb.pitcher = id;
+            }
             this.placeInRole(id, sport);
             if (sport === 'baseball' && this.bb.st === 'play') this.bbRoles();
             this.say(`${this.person(id)?.name ?? 'Player'} assigned to ${m.role} and moved into position.`, sport);
