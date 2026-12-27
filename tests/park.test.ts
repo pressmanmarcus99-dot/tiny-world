@@ -548,3 +548,26 @@ test('joining a team assigns a playable role and moves the player to that positi
   assert.ok(Math.hypot(people.get(1)!.x - BASES[0].x, people.get(1)!.y - BASES[0].y) < 0.01,
     'choosing a different position moves the player to that position');
 });
+
+test('sports bots move at a human-readable pace instead of teleporting', () => {
+  const t = mk();
+  t.add(1, FOOT_MID.x - 10, FOOT_MID.y, 0);
+  t.add(2, FOOT_MID.x + 10, FOOT_MID.y, Math.PI);
+  t.sim.msg(1, { a: 'team', sport: 'football', team: 'A' });
+  t.sim.msg(2, { a: 'team', sport: 'football', team: 'B' });
+  t.sim.msg(1, { a: 'botFill', sport: 'football', enabled: true });
+  t.sim.msg(1, { a: 'start', sport: 'football' });
+  const readBots = () => {
+    t.sim.snapshot(1);
+    const snap = t.out.filter((v) => v.m.type === 'pk').at(-1)?.m;
+    return (snap?.bots ?? []) as Array<[number, string, number, number, number]>;
+  };
+  const before = new Map(readBots().filter((b) => b[0] < -1).map((b) => [b[0], [b[2], b[3]]]));
+  t.step(0.1);
+  for (const bot of readBots().filter((b) => b[0] < -1)) {
+    const old = before.get(bot[0]);
+    if (!old) continue;
+    assert.ok(Math.hypot(bot[2] - old[0], bot[3] - old[1]) < 0.4,
+      `${bot[1]} should move gradually over 0.1 seconds`);
+  }
+});
