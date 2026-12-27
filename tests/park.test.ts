@@ -559,7 +559,8 @@ test('sports bots move at a human-readable pace instead of teleporting', () => {
   t.sim.msg(1, { a: 'start', sport: 'football' });
   const readBots = () => {
     t.sim.snapshot(1);
-    const snap = t.out.filter((v) => v.m.type === 'pk').at(-1)?.m;
+    const snapshots = t.out.filter((v) => v.m.type === 'pk');
+    const snap = snapshots[snapshots.length - 1]?.m;
     return (snap?.bots ?? []) as Array<[number, string, number, number, number]>;
   };
   const before = new Map(readBots().filter((b) => b[0] < -1).map((b) => [b[0], [b[2], b[3]]]));
