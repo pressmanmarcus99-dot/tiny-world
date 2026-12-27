@@ -369,12 +369,14 @@ export class ParkSim {
     if (this.stage(s) === 'play') return;
     const teams = [...this.roster[s].values()];
     if (!this.roster[s].has(id)) return void this.send(id, { type: 'pkEv', e: 'say', text: 'Join a team first.' });
-    if (!teams.includes('A') || !teams.includes('B')) return void this.send(id, { type: 'pkEv', e: 'say', text: 'Both teams need at least one player.' });
+    // A solo player can start a casual game without bot fill or a second human.
+    // If both teams are represented, keep the normal competitive game flow.
     this.resetGame(s);
     this.setStage(s, 'play');
     if (s === 'football') {
       this.positionRoster('football');
-      const winner: Team = this.rng() <= 0.5 ? 'A' : 'B';
+      const hasA = teams.includes('A'), hasB = teams.includes('B');
+      const winner: Team = hasA && hasB ? (this.rng() <= 0.5 ? 'A' : 'B') : hasA ? 'A' : 'B';
       this.say(`Coin toss: ${TEAM_NAME[winner]} win and choose to receive. Kickoff!`, s);
       this.kickoff(winner);
     } else if (s === 'baseball') {
@@ -843,7 +845,10 @@ export class ParkSim {
     const bb = this.bb;
     const batTeam: Team = bb.top ? 'A' : 'B';
     const fld = this.idsOf(other(batTeam));
-    if (!fld.includes(bb.pitcher) || this.roles.baseball.get(bb.pitcher) !== 'Pitcher') bb.pitcher = fld.find(id => this.roles.baseball.get(id) === 'Pitcher') ?? fld[0] ?? 0;
+    if (!fld.includes(bb.pitcher) || this.roles.baseball.get(bb.pitcher) !== 'Pitcher') {
+      // In a no-bot solo game, let the same player pitch and bat rather than blocking the game.
+      bb.pitcher = fld.find(id => this.roles.baseball.get(id) === 'Pitcher') ?? fld[0] ?? bb.batter;
+    }
     const bat = this.idsOf(batTeam);
     if (bb.batter && !bat.includes(bb.batter) && !bb.runners.some((r) => r.id === bb.batter)) bb.batter = 0;
     if (!bb.batter && bb.phase === 'wait' && bat.length) this.bbNextBatter();
