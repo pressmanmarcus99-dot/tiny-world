@@ -1,5 +1,5 @@
 import { cleanHoldings, FEE, MAX_SHARES, stockById, stockPrice, tickAt, type Holding } from './stocks';
-import { decodeLook, defaultLook, encodeLook, owns, wearable, wearItem, wearKey, type Look, type Slot } from './wardrobe';
+import { BATS, decodeLook, defaultLook, encodeLook, owns, wearable, wearItem, wearKey, type Look, type Slot } from './wardrobe';
 import { CELL, FURNITURE, PROPERTY_TYPES, furnitureDef, maxFloors, ABS_MAX_FLOORS, newPlan, propertyType, SELL_BACK, type FurnitureKind } from './catalog';
 import { canPlace, findSpot, fitToPlan, type Placed } from './layout';
 import { EMOTES, WHEEL_SIZE } from '../arena/game/cosmetics';
@@ -128,6 +128,8 @@ export interface SaveData {
   fish: Fish[];
   rod: number;
   bait: number[];
+  /** The best bat you own (index into BATS). */
+  bat: number;
   dex: Record<string, number>;
   nextFish: number;
   /** Battle royale Fake-Bucks: bought in the phone Store (never won on a console), spent inside the game. */
@@ -217,6 +219,7 @@ export function newSave(): SaveData {
     adFree: false,
     fish: [],
     rod: 0,
+    bat: 0,
     bait: [0, 0, 0],
     dex: {},
     nextFish: 1,
@@ -313,6 +316,7 @@ function sane(d: unknown): SaveData | null {
     adFree: s.adFree === true,
     fish: cleanFish(s.fish).slice(0, MAX_BAG),
     rod: Math.max(0, Math.min(RODS.length - 1, Math.floor(Number(s.rod) || 0))),
+    bat: Math.max(0, Math.min(BATS.length - 1, Math.floor(Number((s as { bat?: unknown }).bat) || 0))),
     bait: [0, 1, 2].map((i) => Math.max(0, Math.min(999, Math.floor(Number((s.bait as number[] | undefined)?.[i]) || 0)))),
     dex: cleanDex(s.dex),
     nextFish: Math.max(1, Math.floor(Number(s.nextFish) || 1)),
@@ -917,6 +921,14 @@ export class Wallet {
     const i = this.data.fish.findIndex((f) => f.id === id);
     if (i < 0) return false;
     this.data.fish.splice(i, 1);
+    this.save();
+    return true;
+  }
+  buyBat(level: number): boolean {
+    const b = BATS[level];
+    if (!b || level <= this.data.bat || !this.canAfford(b.price)) return false;
+    this.add(-b.price);
+    this.data.bat = level;
     this.save();
     return true;
   }

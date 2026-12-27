@@ -85,6 +85,15 @@ await W(B, () => window.__f1.watch.world.sendPark({ a: 'team', sport: 'football'
 ok(await until(A, () => window.__f1.watch.park.snap.roster.football.length === 2), 'football rosters');
 await W(A, () => window.__f1.watch.world.sendPark({ a: 'start', sport: 'football' }));
 ok(await until(B, () => window.__f1.watch.park.snap.football.st === 'play'), 'football game under way in both');
+ok(await until(A, () => window.__f1.watch.park.snap.football.ph === 'pre'), 'football starts lined up before the snap (coin flip done)');
+// offside: walk A far past the ball; the client pulls A back
+await W(A, () => { const w = window.__f1.watch; w.walker.x = 20; w.walker.y = 12; });
+await A.waitForTimeout(600);
+ok(await W(A, () => { const w = window.__f1.watch; const g = w.park.snap.football; return Math.abs(w.walker.x - g.lx) < 3 || w.walker.x < g.lx + 1; }), 'cannot stand offside before the snap');
+// X dives (and is not Space)
+await W(A, () => { const w = window.__f1.watch; w.park.onKeyDown('KeyX'); });
+ok(await W(A, () => window.__f1.watch.park.netPose === 'lie'), 'X makes you dive (lie pose)');
+ok(await until(A, () => window.__f1.watch.park.netPose === 'stand', 8000), 'and you get back up');
 await W(A, () => { const w = window.__f1.watch; w.walker.x = -39; w.walker.y = 12; });
 await A.waitForTimeout(900);
 await A.screenshot({ path: join(root, 'e2e-out', 'park-football-A.png') });

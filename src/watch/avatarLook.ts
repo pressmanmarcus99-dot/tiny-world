@@ -71,8 +71,8 @@ function shoe(b: MeshBuilder, id: string, col: RGB, y: number): void {
     case 'cowboy': base(0.3, 0.07, 0, col, [0.3, 0.18, 0.1]); b.box(0.0, y, 0.2, 0.17, 0.15, 0.32, col); b.box(0.2, y, 0.05, 0.06, 0.1, 0.05, shade(col, 1.2)); b.box(-0.06, y, 0.02, 0.05, 0.12, 0.05, [0.3, 0.18, 0.1]); return;
     case 'heels': b.box(0.08, y, 0.1, 0.22, 0.13, 0.04, col); b.box(0.2, y, 0.06, 0.08, 0.12, 0.06, col); b.box(-0.04, y, 0.06, 0.03, 0.04, 0.12, dark); return;
     case 'skate': base(0.3, 0.07, 0, col, [0.85, 0.8, 0.6]); b.box(0.0, y, 0.12, 0.1, 0.14, 0.1, shade(col, 1.2)); return;
-    case 'hightop': case 'court': base(0.28, 0.07, 0, col, sole); b.box(0.0, y, 0.15, 0.15, 0.15, 0.18, col); b.box(0.0, y, 0.25, 0.16, 0.16, 0.03, sole); return;
-    case 'cleats': base(0.29, 0.06, 0.03, col, dark); for (const dx of [-0.05, 0.05, 0.14]) for (const dy of [-0.05, 0.05]) b.box(0.06 + dx, y + dy, 0.01, 0.025, 0.025, 0.03, [0.8, 0.8, 0.8]); return;
+    case 'hightop': case 'court': case 'hoops': base(0.28, 0.07, 0, col, sole); b.box(0.0, y, 0.15, 0.15, 0.15, 0.18, col); b.box(0.0, y, 0.25, 0.16, 0.16, 0.03, sole); return;
+    case 'cleats': case 'procleats': base(0.29, 0.06, 0.03, col, dark); for (const dx of [-0.05, 0.05, 0.14]) for (const dy of [-0.05, 0.05]) b.box(0.06 + dx, y + dy, 0.01, 0.025, 0.025, 0.03, [0.8, 0.8, 0.8]); return;
     case 'runner': base(0.29, 0.06, 0, col, sole); b.box(0.05, y, 0.075, 0.18, 0.145, 0.01, [1, 1, 1]); b.box(-0.07, y, 0.06, 0.04, 0.1, 0.06, shade(col, 0.7)); return;
     case 'trail': base(0.3, 0.07, 0.01, col, [0.15, 0.15, 0.15]); b.box(0.15, y, 0.09, 0.06, 0.12, 0.05, [1, 0.5, 0.1]); return;
     case 'sprint': b.box(0.06, y, 0.025, 0.3, 0.14, 0.03, col); b.box(0.04, y, 0.06, 0.2, 0.13, 0.04, shade(col, 1.15)); for (const dx of [0.1, 0.17]) for (const dy of [-0.04, 0.04]) b.cone(0.06 + dx, y + dy, 0.0, 0.01, 0.025, 4, [0.85, 0.85, 0.9]); return;

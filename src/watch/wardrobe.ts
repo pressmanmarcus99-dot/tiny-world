@@ -9,6 +9,14 @@ export interface WearItem {
   price: number;
   /** shoes only: walking and running speed relative to plain trainers */
   speed?: number;
+  /** shoes only: sports shoes are sold in the sports store, not the clothes store, and only help on their surface */
+  sport?: 'field' | 'court';
+  /** speed multiplier on a sports field (football, baseball) instead of `speed` */
+  onField?: number;
+  /** speed multiplier on the basketball court instead of `speed` */
+  onCourt?: number;
+  /** jump height multiplier (basketball shoes) */
+  jump?: number;
   blurb?: string;
 }
 
@@ -79,9 +87,11 @@ export const SHOES: WearItem[] = [
   { id: 'heels', name: 'High heels', price: 90, speed: 0.96, blurb: 'Stylish, slow.' },
   { id: 'hiking', name: 'Hiking boots', price: 110, speed: 1.08 },
   { id: 'hightop', name: 'High-tops', price: 120, speed: 1.07 },
-  { id: 'cleats', name: 'Football cleats', price: 130, speed: 1.1 },
+  { id: 'cleats', name: 'Field cleats', price: 130, speed: 0.97, sport: 'field', onField: 1.65, blurb: 'Only grip on playing fields: a bit slow everywhere else.' },
+  { id: 'procleats', name: 'Pro cleats', price: 350, speed: 0.97, sport: 'field', onField: 1.9, blurb: 'Faster on a field than any shoe in town.' },
   { id: 'cowboy', name: 'Cowboy boots', price: 140, speed: 1.0 },
-  { id: 'court', name: 'Court kicks', price: 150, speed: 1.09 },
+  { id: 'court', name: 'Basketball shoes', price: 150, speed: 1, sport: 'court', onCourt: 1.3, jump: 1.3, blurb: 'Quick on the court, and you jump higher.' },
+  { id: 'hoops', name: 'Pro basketball shoes', price: 400, speed: 1, sport: 'court', onCourt: 1.5, jump: 1.6, blurb: 'The best court shoes made.' },
   { id: 'runner', name: 'Road runners', price: 160, speed: 1.12, blurb: 'Light and fast.' },
   { id: 'trail', name: 'Trail blazers', price: 180, speed: 1.14 },
   { id: 'sprint', name: 'Sprint spikes', price: 260, speed: 1.2, blurb: 'For people who are late.' },
@@ -94,9 +104,27 @@ export const SHOES: WearItem[] = [
 ];
 
 const ITEMS: Record<Slot, WearItem[]> = { hair: HAIR, top: TOPS, bottom: BOTTOMS, hat: HATS, glasses: GLASSES, shoes: SHOES };
-export const itemsFor = (slot: Slot): WearItem[] => ITEMS[slot];
+/** What the clothes store lists: sports shoes are left for the sports store. */
+export const itemsFor = (slot: Slot): WearItem[] => ITEMS[slot].filter((i) => !i.sport);
 export const wearItem = (slot: Slot, id: string): WearItem | undefined => ITEMS[slot].find((i) => i.id === id);
+export const sportsShoes = (): WearItem[] => SHOES.filter((i) => i.sport);
 export const shoeSpeed = (id: string): number => wearItem('shoes', id)?.speed ?? 1;
+/** Speed multiplier for shoes on a given surface (the park's fields and court). */
+export const shoeSpeedOn = (id: string, surface: 'field' | 'court' | 'other'): number => {
+  const s = wearItem('shoes', id);
+  if (!s) return 1;
+  if (surface === 'field' && s.onField) return s.onField;
+  if (surface === 'court' && s.onCourt) return s.onCourt;
+  return s.speed ?? 1;
+};
+export const shoeJump = (id: string): number => wearItem('shoes', id)?.jump ?? 1;
+/** Bats: power multiplies the speed off the bat, sweet widens the spot where contact is solid. The wooden bat is free. */
+export const BATS = [
+  { id: 'wood', name: 'Wooden bat', price: 0, power: 1, sweet: 1, blurb: 'The park bat.' },
+  { id: 'alu', name: 'Aluminum bat', price: 60, power: 1.12, sweet: 1.12, blurb: 'Lighter, a bit more pop.' },
+  { id: 'comp', name: 'Composite bat', price: 220, power: 1.24, sweet: 1.25, blurb: 'A big sweet spot.' },
+  { id: 'slug', name: 'Slugger Pro', price: 650, power: 1.38, sweet: 1.4, blurb: 'Built to leave the park.' },
+];
 /** The key under which an owned item is saved. */
 export const wearKey = (slot: Slot, id: string): string => `${slot}:${id}`;
 

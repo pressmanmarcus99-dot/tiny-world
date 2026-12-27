@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ParkSim, type ParkPerson } from '../src/server/park';
+import { NEUTRAL, fbLegal } from '../src/watch/parkGames';
 import { BASES, BATTER_BOX, DIA, FOOT, FOOT_MID, HOOPS, MOUND, isFair, launch, resting, stepBall, newBall } from '../src/watch/parkGames';
 
 function lcg(seed: number): () => number {
@@ -164,73 +165,254 @@ test('basketball: a defender can steal from the ball handler up close, not from 
   assert.ok(stolen || t.events('miss').length > 0);
 });
 
-test('football: teams, a snap, a pass, a tag that ends the down, a turnover on downs and a touchdown', () => {
+const snapKey = (t: ReturnType<typeof mk>, id: number): void => t.sim.msg(id, { a: 'act', mode: 'snap' });
+/** Two or three players, Red (1, and 3) and Blue (2), a game started with Red winning the toss. Returns the harness. */
+function footGame(n = 2) {
   const t = mk();
-  t.add(1, FOOT_MID.x - 1, FOOT_MID.y, 0);
-  t.add(2, FOOT_MID.x + 12, FOOT_MID.y + 5, Math.PI);
+  t.sim.coinWinner = 'A';
+  const lx = -46, ly = FOOT_MID.y;
+  t.add(1, lx - 1.5, ly, 0);
+  t.add(2, lx + 8, ly + 4, Math.PI);
+  if (n > 2) t.add(3, lx - 1, ly + 8, 0);
+  t.sim.msg(1, { a: 'team', sport: 'football', team: 'A' });
+  t.sim.msg(2, { a: 'team', sport: 'football', team: 'B' });
+  if (n > 2) t.sim.msg(3, { a: 'team', sport: 'football', team: 'A' });
+  t.sim.msg(1, { a: 'start', sport: 'football' });
+  return t;
+}
+
+test('football: coin flip, a snap, a tag that ends the down, a touchdown', () => {
+  const t = mk();
+  t.add(1, -47.5, FOOT_MID.y, 0);
+  t.add(2, -38, FOOT_MID.y + 4, Math.PI);
   t.sim.msg(1, { a: 'start', sport: 'football' });
   assert.equal(t.sim.stage('football'), 'lobby', 'cannot start without teams');
+  t.sim.coinWinner = 'A';
   t.sim.msg(1, { a: 'team', sport: 'football', team: 'A' });
   t.sim.msg(2, { a: 'team', sport: 'football', team: 'B' });
   t.sim.msg(1, { a: 'start', sport: 'football' });
   assert.equal(t.sim.stage('football'), 'play');
-  t.sim.fb.kickoff = false; t.sim.fb.air = false; t.sim.fb.live = true; t.sim.fb.snapper = 1; t.sim.balls.football.h = 1;
-  t.go(2, FOOT_MID.x + 12, FOOT_MID.y + 5);
-  t.step(0.2);
-  assert.equal(t.sim.balls.football.h, 1, 'the Red player snaps the ball');
-  assert.ok(t.sim.fb.live);
+  assert.equal(t.events('coin').length, 1, 'the coin is flipped');
+  assert.equal(t.events('coin')[0].m.winner, 'A');
+  assert.equal(t.sim.fb.phase, 'pre');
+  assert.equal(t.sim.balls.football.h, 0, 'nobody can just pick the ball up');
+  t.go(1, t.sim.balls.football.x, t.sim.balls.football.y); // standing on it does not take it
+  t.step(0.3);
+  assert.equal(t.sim.balls.football.h, 0);
+  snapKey(t, 1);
+  assert.equal(t.sim.balls.football.h, 1, 'a lone offence player snaps the ball to himself');
+  assert.equal(t.sim.fb.phase, 'live');
   // a tag by the Blue player
-  t.go(2, FOOT_MID.x - 1.5, FOOT_MID.y);
-  t.sim.msg(2, { a: 'act', mode: 'footballAction' });
+  t.go(2, t.people.get(1)!.x + 0.6, FOOT_MID.y);
   t.step(0.2);
   assert.equal(t.sim.fb.down, 2, 'tagged: second down');
   assert.equal(t.sim.balls.football.h, 0);
-  assert.ok(Math.abs(t.sim.balls.football.x - (FOOT_MID.x - 1)) < 1.6, 'the ball is spotted where he was tagged');
-  // Blue cannot pick the ball up
-  t.go(2, t.sim.balls.football.x + 0.3, t.sim.balls.football.y);
-  t.step(0.2);
-  assert.notEqual(t.sim.balls.football.h, 2);
-  t.go(2, FOOT_MID.x + 20, FOOT_MID.y + 8);
+  t.step(2);
+  assert.equal(t.sim.fb.phase, 'pre', 'lined up again');
   // a touchdown: run into the far end zone
-  t.step(1.6);
-  t.go(1, t.sim.balls.football.x, t.sim.balls.football.y);
-  t.step(0.2);
+  t.go(2, -30, FOOT_MID.y + 9);
+  t.go(1, t.sim.balls.football.x - 1, t.sim.balls.football.y);
+  snapKey(t, 1);
   assert.equal(t.sim.balls.football.h, 1);
   t.go(1, FOOT.goalRed + 0.5, FOOT_MID.y);
   t.step(0.2);
   assert.equal(t.sim.fb.a, 6, `touchdown (${t.say().join(' | ')})`);
-  assert.equal(t.sim.fb.poss, 'A', 'the scoring team gets its conversion try');
-  assert.equal(t.sim.fb.try, true);
+  assert.equal(t.sim.fb.poss, 'B', 'Blue gets the ball next');
   assert.equal(t.sim.fb.down, 1);
 });
 
-test('football: an incomplete pass costs a down, an interception changes possession', () => {
-  const t = mk();
-  t.add(1, -39, 7, 0);
-  t.add(2, -30, 7, Math.PI);
-  t.add(3, -39.0, 18, Math.PI);
+test('football: the centre snaps to the QB, and nobody is offside before it', () => {
+  const t = footGame(3);
+  const f = t.sim.fb;
+  assert.equal(f.qb, 1, 'the first Red player is the QB');
+  assert.equal(f.ctr, 3, 'the second snaps');
+  const ball = t.sim.balls.football;
+  snapKey(t, 1); // the QB cannot snap it himself
+  assert.equal(f.phase, 'pre');
+  snapKey(t, 3); // the centre is 8 m away: has to stand over the ball
+  assert.equal(f.phase, 'pre');
+  t.go(3, ball.x - 0.8, ball.y);
+  t.go(1, ball.x - 5, ball.y);
+  snapKey(t, 3);
+  assert.equal(f.phase, 'snap');
+  t.step(1);
+  assert.equal(ball.h, 1, 'the ball goes to the QB');
+  assert.equal(f.phase, 'live');
+  // offsides: Blue on the wrong side of the ball before the snap is put back, Red ahead of the ball too
+  const u = footGame(3);
+  u.go(2, u.sim.balls.football.x - 3, u.sim.balls.football.y);
+  u.go(1, u.sim.balls.football.x + 3, u.sim.balls.football.y);
+  u.step(0.4);
+  const placed = u.out.filter((o) => o.m.type === 'pkEv' && o.m.e === 'place');
+  assert.ok(placed.some((o) => o.id === 2 && o.m.x >= u.sim.balls.football.x + 1.5), 'the defender is sent back past the neutral zone');
+  assert.ok(placed.some((o) => o.id === 1 && o.m.x <= u.sim.balls.football.x - 0.3), 'the offence player is sent back behind the ball');
+  assert.deepEqual(fbLegal('A', -46, false, -46.5, 7), { x: -46 + NEUTRAL, y: 7 });
+  assert.deepEqual(fbLegal('B', -32, true, -33, 7), { x: -31.65, y: 7 }, 'Blue attacks west: its offence stays east of the ball');
+  assert.deepEqual(fbLegal('B', -32, true, -31, 7), { x: -31, y: 7 });
+});
+
+test('football: a dive tackle stops the runner, but diving at someone without the ball is pass interference', () => {
+  const t = footGame(3);
+  const ball = t.sim.balls.football;
+  t.go(3, ball.x - 0.8, ball.y);
+  t.go(1, ball.x - 5, ball.y);
+  snapKey(t, 3);
+  t.step(1);
+  assert.equal(ball.h, 1);
+  t.go(1, ball.x, ball.y);
+  t.go(2, t.sim.balls.football.x + 3.5, t.sim.balls.football.y);
+  t.sim.msg(2, { a: 'act', mode: 'dive' });
+  assert.equal(t.events('dive').length, 1);
+  t.go(2, t.sim.balls.football.x + 2.4, t.sim.balls.football.y);
+  t.step(0.1);
+  assert.equal(t.sim.fb.down, 1, 'not yet: still out of reach');
+  const h = t.people.get(1)!;
+  t.go(2, h.x + 1.1, h.y);
+  t.step(0.1);
+  assert.equal(t.sim.fb.down, 2, `brought down: ${t.say().join(' | ')}`);
+  // interference: a defender dives into the receiver who does not have the ball
+  const u = footGame(3);
+  const ub = u.sim.balls.football;
+  u.go(3, ub.x - 0.8, ub.y);
+  u.go(1, ub.x - 5, ub.y);
+  snapKey(u, 3);
+  u.step(1);
+  u.go(3, ub.x + 9, ub.y + 6); // the receiver, downfield
+  u.go(1, ub.x - 6, ub.y);
+  const los0 = u.sim.fb.los.x;
+  u.sim.msg(2, { a: 'act', mode: 'dive' });
+  u.go(2, ub.x + 8.2, ub.y + 6);
+  u.step(0.1);
+  assert.ok(u.say().some((s) => /Pass interference on P2/.test(s)), u.say().join(' | '));
+  assert.equal(u.sim.fb.down, 1, 'automatic first down');
+  assert.ok(u.sim.fb.los.x > los0 + 2, 'spotted where the foul was');
+});
+
+test('football: Z smacks the ball loose and the defence can fall on the fumble; or knocks a pass down', () => {
+  const mkg = (rng: () => number) => {
+    const t = mk(rng);
+    t.sim.coinWinner = 'A';
+    t.add(1, -47.5, FOOT_MID.y, 0);
+    t.add(2, -40, FOOT_MID.y + 4, Math.PI);
+    t.add(3, -47, FOOT_MID.y + 8, 0);
+    t.sim.msg(1, { a: 'team', sport: 'football', team: 'A' });
+    t.sim.msg(2, { a: 'team', sport: 'football', team: 'B' });
+    t.sim.msg(3, { a: 'team', sport: 'football', team: 'A' });
+    t.sim.msg(1, { a: 'start', sport: 'football' });
+    const ball = t.sim.balls.football;
+    t.go(3, ball.x - 0.8, ball.y);
+    t.go(1, ball.x - 5, ball.y);
+    snapKey(t, 3);
+    t.step(1);
+    return t;
+  };
+  const t = mkg(() => 0.1);
+  const ball = t.sim.balls.football;
+  assert.equal(ball.h, 1);
+  const q = t.people.get(1)!;
+  t.go(2, q.x + 1.2, q.y);
+  t.sim.fb.cool = 0;
+  t.sim.msg(2, { a: 'act', mode: 'swat' });
+  assert.equal(ball.h, 0, 'smacked out of his hands');
+  assert.ok(t.say().some((s) => /smacks the ball out/.test(s)));
+  t.go(1, 90, 90);
+  t.go(2, ball.x, ball.y);
+  t.step(1.5);
+  assert.equal(ball.h, 2, 'the defender falls on it');
+  assert.equal(t.sim.fb.poss, 'B', 'a fumble recovery is a turnover');
+  assert.ok(t.say().some((s) => /Fumble recovered|Intercepted/.test(s)));
+  // a pass in the air: batted down, incomplete
+  const u = mkg(() => 0.1);
+  const ub = u.sim.balls.football;
+  u.go(3, -38, FOOT_MID.y + 8);
+  u.go(2, -33, FOOT_MID.y + 8);
+  u.sim.msg(1, { a: 'act', power: 0.6, tx: -33, ty: FOOT_MID.y + 8 });
+  u.step(0.7);
+  assert.equal(ub.h, 0);
+  u.go(2, ub.x, ub.y);
+  u.sim.msg(2, { a: 'act', mode: 'swat' });
+  assert.ok(u.say().some((s) => /knocks the pass down/.test(s)), u.say().join(' | '));
+});
+
+test('football: a field goal is good through the posts and no good wide, a punt flies and the other team takes over', () => {
+  const fourth = (rng: () => number, x: number) => {
+    const t = mk(rng);
+    t.sim.coinWinner = 'A';
+    t.add(1, x - 1, FOOT_MID.y, 0);
+    t.add(2, x + 12, FOOT_MID.y + 8, Math.PI);
+    t.sim.msg(1, { a: 'team', sport: 'football', team: 'A' });
+    t.sim.msg(2, { a: 'team', sport: 'football', team: 'B' });
+    t.sim.msg(1, { a: 'start', sport: 'football' });
+    t.sim.fb.los = { x, y: FOOT_MID.y };
+    t.sim.fb.down = 4;
+    t.sim.fb.fd = x + 12;
+    t.sim.fb.cool = 0;
+    t.sim.fb.phase = 'dead';
+    t.step(2.2);
+    assert.equal(t.sim.fb.phase, 'pre');
+    return t;
+  };
+  const t = fourth(() => 0.5, -30); // close: 16 m from the posts
+  t.sim.msg(1, { a: 'act', mode: 'fg' });
+  assert.equal(t.sim.fb.phase, 'kick');
+  t.step(4);
+  assert.equal(t.sim.fb.a, 3, `field goal: ${t.say().join(' | ')}`);
+  assert.equal(t.sim.fb.poss, 'B', 'Blue gets the ball after a score');
+  // far out the kick falls short
+  const u = fourth(() => 0.5, -58);
+  u.sim.msg(1, { a: 'act', mode: 'fg' });
+  u.step(6);
+  assert.equal(u.sim.fb.a, 0);
+  assert.ok(u.say().some((s) => /no good/.test(s)));
+  assert.equal(u.sim.fb.poss, 'B');
+  // cannot kick before 4th down
+  const v = mk();
+  v.sim.coinWinner = 'A';
+  v.add(1, -47.5, FOOT_MID.y, 0);
+  v.add(2, -38, FOOT_MID.y, Math.PI);
+  v.sim.msg(1, { a: 'team', sport: 'football', team: 'A' });
+  v.sim.msg(2, { a: 'team', sport: 'football', team: 'B' });
+  v.sim.msg(1, { a: 'start', sport: 'football' });
+  v.sim.msg(1, { a: 'act', mode: 'punt' });
+  assert.equal(v.sim.fb.phase, 'pre');
+  // a punt: Blue's player under it catches it and takes over
+  const w = fourth(() => 0.5, -46);
+  w.go(2, -46 - 7 + 28, FOOT_MID.y);
+  w.sim.msg(1, { a: 'act', mode: 'punt' });
+  assert.equal(w.sim.fb.phase, 'kick');
+  w.step(2.4);
+  assert.equal(w.sim.fb.poss, 'B', `punt caught: ${w.say().join(' | ')}`);
+  assert.equal(w.sim.balls.football.h, 2);
+  assert.equal(w.sim.fb.phase, 'live', 'and he can run it back');
+});
+
+test('football: bots fill the teams, line up onside, hike and play a whole game without a human touching the ball', () => {
+  const t = mk(lcg(11));
+  t.sim.coinWinner = 'A';
+  t.add(1, -47, FOOT_MID.y, 0);
   t.sim.msg(1, { a: 'team', sport: 'football', team: 'A' });
-  t.sim.msg(2, { a: 'team', sport: 'football', team: 'B' });
-  t.sim.msg(3, { a: 'team', sport: 'football', team: 'A' });
+  t.sim.msg(1, { a: 'fill', sport: 'football', on: true });
   t.sim.msg(1, { a: 'start', sport: 'football' });
-  t.sim.fb.kickoff = false; t.sim.fb.air = false; t.sim.fb.live = true; t.sim.balls.football.h = 1;
-  t.step(0.2);
-  assert.equal(t.sim.balls.football.h, 1);
-  // thrown where nobody is: incomplete
-  t.sim.msg(1, { a: 'act', power: 0.5, tx: -39, ty: -4 });
-  t.step(3);
-  assert.equal(t.sim.fb.down, 2, 'incomplete pass');
-  assert.ok(t.say().some((s) => /Incomplete/.test(s)));
-  t.go(1, t.sim.balls.football.x, t.sim.balls.football.y);
-  t.step(0.2);
-  assert.equal(t.sim.balls.football.h, 1);
-  // thrown to the Blue defender: intercepted
-  t.go(2, -30, 7);
-  t.sim.msg(1, { a: 'act', power: 0.5, tx: -30, ty: 7 });
-  t.step(2);
-  assert.equal(t.sim.balls.football.h, 2);
-  assert.equal(t.sim.fb.poss, 'B');
-  assert.ok(t.say().some((s) => /Intercepted/.test(s)));
+  assert.equal(t.sim.stage('football'), 'play');
+  const nA = [...t.sim.roster.football.values()].filter((x) => x === 'A').length;
+  const nB = [...t.sim.roster.football.values()].filter((x) => x === 'B').length;
+  assert.equal([nA, nB].join(), '3,3', 'three a side');
+  assert.equal(t.sim.bots.filter((b) => b.sport === 'football').length, 5);
+  // the human stays out of the way: every ten seconds make sure he is behind the ball
+  let downs = 0, last = '';
+  for (let i = 0; i < 120; i++) {
+    t.step(1);
+    const f = t.sim.fb;
+    const key = `${f.down}-${f.los.x}-${f.poss}-${f.a}-${f.b}`;
+    if (key !== last) downs++;
+    last = key;
+    t.go(1, t.sim.fb.poss === 'A' ? t.sim.fb.los.x - 9 : t.sim.fb.los.x + 14, FOOT_MID.y - 8);
+    if (t.sim.stage('football') !== 'play') break;
+  }
+  assert.ok(downs >= 4, `the game moved on (${downs} changes): ${t.say().slice(-3).join(' | ')}`);
+  for (const b of t.sim.bots) assert.ok(Number.isFinite(b.x) && Number.isFinite(b.y), 'bots stay on the map');
+  t.sim.msg(1, { a: 'reset', sport: 'football' });
+  assert.equal(t.sim.bots.filter((b) => b.sport).length, 0, 'the bots leave when the game is reset');
 });
 
 function baseballGame() {
@@ -285,7 +467,7 @@ test('baseball: a runner going to home on a hit scores, and a fielder with the b
   t.sim.msg(2, { a: 'act', power: 0.5 });
   t.step(0.45);
   t.sim.msg(1, { a: 'act', mode: 'swing' });
-  t.step(0.3);
+  t.step(0.5);
   assert.equal(t.sim.bb.phase, 'live');
   // fielder 3 takes the ball and tags the batter between home and first
   t.sim.balls.baseball.h = 3;
@@ -298,7 +480,7 @@ test('baseball: a runner going to home on a hit scores, and a fielder with the b
   u.sim.msg(2, { a: 'act', power: 0.5 });
   u.step(0.45);
   u.sim.msg(1, { a: 'act', mode: 'swing' });
-  u.step(0.3);
+  u.step(0.5);
   u.sim.balls.baseball.vx = u.sim.balls.baseball.vy = 0;
   for (const b of BASES) {
     u.go(1, b.x, b.y);
@@ -377,7 +559,7 @@ test('Sam, the park regular, runs down a loose ball and throws it back to you', 
     for (let i = 0; i < Math.round(s * 30); i++) sim.tick(1 / 30);
   };
   step(0.1);
-  sim.msg(1, { a: 'sam', choice: 'yes' });
+  sim.msg(1, { a: 'sam', play: true });
   sim.balls.catch.h = 1;
   sim.msg(1, { a: 'act', power: 0.5, tx: 18, ty: 6 });
   step(6);
@@ -397,133 +579,215 @@ test('Sam, the park regular, runs down a loose ball and throws it back to you', 
   assert.ok(caught, 'Sam returned the ball');
 });
 
-
-test('Sam waits for an invitation and stops when asked', () => {
-  const people = new Map<number, ParkPerson>();
-  const sim = new ParkSim(() => {}, (id) => people.get(id) ?? null, () => .5);
-  people.set(1, { id: 1, name: 'P1', x: 0, y: 0, yaw: 0 }); sim.join(1);
-  for (let i=0;i<180;i++) sim.tick(1/30);
-  assert.equal(sim.balls.catch.h, 0, 'Sam does not automatically start a game');
-  sim.msg(1,{a:'sam',choice:'yes'});
-  let last: Record<string,any> = {};
-  const inspect = new ParkSim((_id,m)=>{last=m;},(id)=>people.get(id)??null,()=>.5);
-  people.set(1,{id:1,name:'P1',x:0,y:0,yaw:0}); inspect.join(1); inspect.msg(1,{a:'sam',choice:'yes'}); inspect.snapshot(1);
-  assert.deepEqual(last.sam,[1]);
-  inspect.msg(1,{a:'sam',choice:'stop'}); inspect.snapshot(1);
-  assert.deepEqual(last.sam,[]);
-});
-
-
-test('all three sports can start with one human and no bot fill', () => {
-  for (const sport of ['football', 'baseball', 'basket'] as const) {
-    const t = mk();
-    t.add(1, sport === 'baseball' ? BATTER_BOX.x : sport === 'basket' ? 48 : FOOT_MID.x, sport === 'baseball' ? BATTER_BOX.y : sport === 'basket' ? 32 : FOOT_MID.y);
-    t.sim.msg(1, { a: 'team', sport, team: 'A' });
-    t.sim.msg(1, { a: 'start', sport });
-    assert.equal(t.sim.stage(sport), 'play', `${sport} starts without an opponent or bots`);
-    assert.equal(t.sim.roster[sport].size, 1);
-    assert.equal(t.sim.roster[sport].has(1), true);
-    assert.equal(t.sim.snapshot(1), undefined);
-    if (sport === 'baseball') assert.equal(t.sim.bb.pitcher, 1, 'solo player can pitch and bat');
-  }
-});
-
-test('bot fill adds computer players to both teams and can be switched off', () => {
-  const t=mk(); t.add(1,FOOT_MID.x,FOOT_MID.y);
-  t.sim.msg(1,{a:'team',sport:'football',team:'A'});
-  t.sim.msg(1,{a:'botFill',sport:'football',enabled:true});
-  assert.ok([...t.sim.roster.football.values()].includes('B'));
-  assert.equal(t.sim.roster.football.size,7);
-  t.sim.msg(1,{a:'botFill',sport:'football',enabled:false});
-  assert.equal(t.sim.roster.football.size,1);
-});
-
-test('football: coin toss is announced, a field goal scores three, and a punt changes possession', () => {
-  const t=mk(); t.add(1,-25,7,0); t.add(2,-30,10,Math.PI);
-  t.sim.msg(1,{a:'team',sport:'football',team:'A'}); t.sim.msg(2,{a:'team',sport:'football',team:'B'}); t.sim.msg(1,{a:'start',sport:'football'});
-  assert.ok(t.say().some((x)=>/Coin toss/.test(x)));
-  t.sim.fb.live=true; t.sim.fb.kickoff=false; t.sim.fb.air=false; t.sim.balls.football.h=1;
-  t.sim.msg(1,{a:'act',mode:'fieldGoal'});
-  assert.equal(t.sim.fb.a,3);
-  assert.equal(t.sim.fb.poss,'B'); assert.equal(t.sim.fb.kickoff,true);
-  t.sim.fb.live=true; t.sim.fb.kickoff=false; t.sim.fb.air=false; t.sim.balls.football.h=2; t.go(2,-35,7);
-  t.sim.msg(2,{a:'act',mode:'punt'}); t.step(4);
-  assert.equal(t.sim.fb.poss,'A'); assert.equal(t.sim.balls.football.x,FOOT.x0+10,'punt touchback places the ball at the 20');
-});
-
-test('football: two-point tries and safeties score correctly', () => {
-  const t=mk(); t.add(1,-30,7); t.add(2,-40,7);
-  t.sim.msg(1,{a:'team',sport:'football',team:'A'}); t.sim.msg(2,{a:'team',sport:'football',team:'B'}); t.sim.msg(1,{a:'start',sport:'football'});
-  t.sim.fb.try=true; t.sim.fb.kickoff=false; t.sim.fb.air=false; t.sim.fb.live=true; t.sim.balls.football.h=1; t.go(1,FOOT.goalRed+1,FOOT_MID.y); t.step(.1);
-  assert.equal(t.sim.fb.a,2); assert.equal(t.sim.fb.try,false); assert.equal(t.sim.fb.poss,'B'); assert.equal(t.sim.fb.kickoff,true);
-  t.sim.fb.live=true; t.sim.fb.kickoff=false; t.sim.fb.air=false; t.sim.balls.football.h=2; t.go(2,FOOT.goalRed+1,FOOT_MID.y); t.step(.1);
-  assert.equal(t.sim.fb.a,4,'safety points go to the opponent');
-});
-
-test('football: Z tackles the carrier, and tackling a player without the ball is pass interference', () => {
-  const t=mk(); t.add(1,-39,7); t.add(2,-30,7); t.add(3,-28,9);
-  t.sim.msg(1,{a:'team',sport:'football',team:'A'}); t.sim.msg(2,{a:'team',sport:'football',team:'B'}); t.sim.msg(3,{a:'team',sport:'football',team:'A'}); t.sim.msg(1,{a:'start',sport:'football'});
-  t.sim.fb.live=true; t.sim.fb.kickoff=false; t.sim.fb.air=false; t.sim.balls.football.h=1; t.go(2,-39,7); t.sim.msg(2,{a:'act',mode:'footballAction'});
-  assert.equal(t.sim.balls.football.h,0); assert.ok(t.say().some((x)=>/tackled/.test(x)));
-  t.sim.fb.live=true; t.sim.fb.kickoff=false; t.sim.fb.air=false; t.sim.balls.football.h=1; t.go(2,-28,9); t.go(3,-28,9); t.sim.msg(2,{a:'act',mode:'footballAction'});
-  assert.ok(t.say().some((x)=>/without the ball/.test(x)));
-});
-
-
-test('football: a false start and an offside are called when the ball is snapped', () => {
-  const t=mk(); t.add(1,FOOT_MID.x,FOOT_MID.y); t.add(2,FOOT_MID.x+3,FOOT_MID.y); t.add(3,FOOT_MID.x+8,FOOT_MID.y);
-  t.sim.msg(1,{a:'team',sport:'football',team:'A'}); t.sim.msg(2,{a:'team',sport:'football',team:'B'}); t.sim.msg(3,{a:'team',sport:'football',team:'A'}); t.sim.msg(1,{a:'start',sport:'football'});
-  t.sim.fb.kickoff=false; t.sim.fb.air=false; t.sim.balls.football.x=FOOT_MID.x; t.sim.balls.football.y=FOOT_MID.y; t.sim.balls.football.z=.16; t.sim.balls.football.vx=t.sim.balls.football.vy=t.sim.balls.football.vz=0;
-  t.step(.2); assert.ok(t.say().some((x)=>/False start/.test(x)));
-  t.go(3,t.sim.fb.los.x+1,t.sim.fb.los.y); t.go(2,t.sim.fb.los.x-7,t.sim.fb.los.y); t.go(1,t.sim.fb.los.x,t.sim.fb.los.y); t.step(.2);
-  assert.ok(t.say().some((x)=>/Offside/.test(x)));
-});
-
-test('basketball: jump shots are accepted and defenders can jump-block a ball in flight', () => {
-  const t=mk(); t.add(1,50,32,0); t.add(2,51,32,Math.PI);
-  t.sim.msg(1,{a:'team',sport:'basket',team:'A'}); t.sim.msg(2,{a:'team',sport:'basket',team:'B'}); t.sim.msg(1,{a:'start',sport:'basket'});
-  t.sim.balls.basket.h=1; t.sim.msg(1,{a:'act',mode:'jumpShoot',power:.58});
-  assert.equal(t.sim.balls.basket.h,0);
-  t.sim.balls.basket.x=51; t.sim.balls.basket.y=32; t.sim.balls.basket.z=1.2; t.sim.balls.basket.vx=0; t.sim.balls.basket.vy=0; t.sim.balls.basket.vz=0;
-  t.sim.msg(2,{a:'act',mode:'jumpBlock'});
-  assert.equal(t.sim.balls.basket.h,2);
-  assert.ok(t.events('block').length>0);
-});
-
-test('baseball: pull and opposite-field swings send well-timed hits in different directions', () => {
-  const hitDirection=(style:'pull'|'opposite')=>{
-    const t=baseballGame(); const ball=t.sim.balls.baseball;
-    t.sim.bb.phase='pitch'; t.sim.bb.batter=1; ball.h=0; ball.x=DIA.hx; ball.y=DIA.hy+.31; ball.z=1; ball.vx=0; ball.vy=-1; ball.vz=0;
-    t.sim.msg(1,{a:'act',mode:style}); t.step(.04); return Math.atan2(ball.vy,ball.vx);
+test('baseball: any fielder who steps on the mound can pitch, and the pitch goes where the zone key says', () => {
+  const t = baseballGame();
+  // player 3 (not the assigned pitcher) takes the mound; player 2 walks off
+  t.go(2, DIA.hx + 12, DIA.hy + 20);
+  t.go(3, MOUND.x, MOUND.y);
+  t.sim.balls.baseball.h = 3;
+  t.sim.msg(3, { a: 'act', power: 0.2, px: 0, pz: 0.5 });
+  assert.equal(t.sim.bb.phase, 'pitch', 'player 3 pitched');
+  assert.equal(t.sim.bb.pitcher, 3);
+  // a batter cannot pitch from the plate
+  const u = baseballGame();
+  u.sim.balls.baseball.h = 1;
+  u.go(1, BATTER_BOX.x, BATTER_BOX.y);
+  u.sim.msg(1, { a: 'act', power: 0.2 });
+  assert.equal(u.sim.bb.phase, 'wait');
+  // zones: a slow pitch aimed high-left crosses higher and to the +x side than one aimed low-right
+  const cross = (px: number, pz: number): { x: number; z: number } => {
+    const g = baseballGame();
+    g.sim.msg(2, { a: 'act', power: 0.05, px, pz });
+    const b = g.sim.balls.baseball;
+    let last = { x: b.x, z: b.z };
+    for (let i = 0; i < 100 && b.y > DIA.hy + 0.3; i++) {
+      g.step(1 / 30);
+      if (g.sim.bb.phase !== 'pitch') break;
+      last = { x: b.x, z: b.z };
+    }
+    return last;
   };
-  const pull=hitDirection('pull'), opposite=hitDirection('opposite');
-  assert.ok(Math.abs(pull-opposite)>.5,`swing directions differ: ${pull} vs ${opposite}`);
+  const hl = cross(0.85, 0.92), lr = cross(-0.85, 0.08);
+  assert.ok(hl.x > lr.x + 0.5, `left/right ${hl.x} ${lr.x}`);
+  assert.ok(hl.z > lr.z + 0.5, `high/low ${hl.z} ${lr.z}`);
 });
 
-test('bot fill is independently available for baseball and basketball', () => {
-  for (const sport of ['baseball','basket'] as const) {
-    const t=mk(); t.add(1,0,0); t.sim.msg(1,{a:'team',sport,team:'A'}); t.sim.msg(1,{a:'botFill',sport,enabled:true});
-    assert.equal(t.sim.roster[sport].size,7);
-    assert.ok([...t.sim.roster[sport].values()].includes('B'));
+test('baseball: mistimed swings are weak, and pull/opposite swings send the ball to opposite sides', () => {
+  const speed = (delay: number, side?: string): { v: number; vx: number } => {
+    const g = baseballGame();
+    g.sim.msg(2, { a: 'act', power: 0.3, px: 0, pz: 0.5 });
+    g.step(delay);
+    g.sim.msg(1, { a: 'act', mode: 'swing', ...(side ? { side } : {}) });
+    const b = g.sim.balls.baseball;
+    for (let i = 0; i < 60 && g.sim.bb.phase === 'pitch'; i++) g.step(1 / 30);
+    return { v: Math.hypot(b.vx, b.vy), vx: b.vx };
+  };
+  const good = speed(0.6), late = speed(0.85);
+  assert.ok(good.v > late.v + 1, `timing matters: ${good.v} vs ${late.v}`);
+  const pull = speed(0.6, 'pull'), oppo = speed(0.6, 'oppo');
+  assert.ok(pull.vx < oppo.vx - 3, `pull goes toward third (-x), opposite the other way: ${pull.vx} ${oppo.vx}`);
+});
+
+test('Sam only plays catch when you ask him to, and puts the ball down when you say no', () => {
+  const people = new Map<number, ParkPerson>();
+  const sim = new ParkSim(() => {}, (id) => people.get(id) ?? null, () => 0.5);
+  people.set(1, { id: 1, name: 'P1', x: 0, y: 0, yaw: 0 });
+  sim.join(1);
+  const step = (s: number) => {
+    for (let i = 0; i < Math.round(s * 30); i++) sim.tick(1 / 30);
+  };
+  step(0.1);
+  sim.balls.catch.h = 1;
+  sim.msg(1, { a: 'act', power: 0.5, tx: 18, ty: 6 });
+  step(15);
+  assert.notEqual(sim.balls.catch.h, 1, 'he never throws it back unasked');
+  assert.notEqual(sim.balls.catch.h, -1, 'and he is not holding it');
+  sim.msg(1, { a: 'sam', play: true });
+  let got = false;
+  for (let i = 0; i < 30 && !got; i++) (step(1), (got = sim.balls.catch.h === 1 || sim.balls.catch.h === -1));
+  assert.ok(got, 'after you say yes, he plays');
+  sim.msg(1, { a: 'sam', play: false });
+  step(3);
+  assert.notEqual(sim.balls.catch.h, -1, 'say no and he drops the ball');
+});
+
+test('baseball: bots fill the teams and play: they pitch, swing, field and run without errors', () => {
+  const t = mk(lcg(5));
+  t.add(1, BATTER_BOX.x, BATTER_BOX.y, Math.PI / 2);
+  t.sim.msg(1, { a: 'team', sport: 'baseball', team: 'A' });
+  t.sim.msg(1, { a: 'fill', sport: 'baseball', on: true });
+  t.sim.msg(1, { a: 'start', sport: 'baseball' });
+  assert.equal(t.sim.stage('baseball'), 'play');
+  const count = (tm: string) => [...t.sim.roster.baseball.values()].filter((x) => x === tm).length;
+  assert.equal(`${count('A')},${count('B')}`, '5,5');
+  let pitches = 0, last = '';
+  for (let i = 0; i < 300; i++) {
+    t.step(1);
+    const b = t.sim.bb;
+    const k = `${b.inning}${b.top}${b.outs}${b.balls}${b.strikes}${b.a}${b.b}`;
+    if (k !== last) pitches++;
+    last = k;
+    if (b.st !== 'play') break;
+    // the human just stands at the plate when it is his turn, otherwise out of the way
+    if (b.batter === 1) t.go(1, BATTER_BOX.x, BATTER_BOX.y);
+    else t.go(1, DIA.hx + 6, DIA.hy - 4);
   }
+  assert.ok(pitches > 12, `the game moved on: ${pitches} changes, ${t.sim.bb.st}, inning ${t.sim.bb.inning}`);
+  for (const b of t.sim.bots) assert.ok(Number.isFinite(b.x) && Number.isFinite(b.y));
+  t.sim.msg(1, { a: 'reset', sport: 'baseball' });
+  assert.equal(t.sim.bots.filter((b) => b.sport === 'baseball').length, 0);
 });
 
-test('bot-fill players stay registered when another sport also enables bot fill', () => {
-  const t=mk(); t.add(1,0,0);
-  t.sim.msg(1,{a:'team',sport:'football',team:'A'}); t.sim.msg(1,{a:'botFill',sport:'football',enabled:true});
-  t.sim.msg(1,{a:'team',sport:'basket',team:'A'}); t.sim.msg(1,{a:'botFill',sport:'basket',enabled:true});
-  t.sim.snapshot(1); const snap=t.out.filter((o)=>o.m.type==='pk').at(-1)?.m as Record<string,any>;
-  assert.equal(t.sim.roster.football.size,6); assert.equal(t.sim.roster.basket.size,7); assert.equal(snap.bots.length,12);
+test('basketball: a jump shot is released higher; a defender who jumps beside the shooter blocks it, one who stays on the ground cannot', () => {
+  const setup = () => {
+    const t = mk();
+    t.add(1, 50, 32, 0);
+    t.add(2, 51, 32, Math.PI);
+    t.sim.msg(1, { a: 'team', sport: 'basket', team: 'A' });
+    t.sim.msg(2, { a: 'team', sport: 'basket', team: 'B' });
+    t.sim.msg(1, { a: 'start', sport: 'basket' });
+    t.sim.bk.restrict = null;
+    return t;
+  };
+  // the jump itself: up and back down, with shoes it goes higher
+  const j = setup();
+  j.sim.msg(1, { a: 'act', mode: 'jump' });
+  j.step(0.4);
+  const flat = j.sim.jumpH(1);
+  assert.ok(flat > 0.4 && flat <= 0.6, `peak about 0.6 m, got ${flat}`);
+  j.step(0.6);
+  assert.equal(j.sim.jumpH(1), 0, 'back on the ground');
+  const k = setup();
+  k.sim.msg(1, { a: 'act', mode: 'jump', boost: 1.4 });
+  k.step(0.4);
+  assert.ok(k.sim.jumpH(1) > flat + 0.15, 'basketball shoes jump higher');
+  k.sim.msg(1, { a: 'act', mode: 'jump', boost: 5 });
+  // a jump shot leaves the hand higher and the ball still goes in from close range
+  const a = setup();
+  a.sim.balls.basket.h = 1;
+  a.sim.msg(1, { a: 'act', mode: 'jump' });
+  a.step(0.4);
+  a.go(2, 10, 10);
+  a.sim.msg(1, { a: 'act', mode: 'shoot', power: 0.55 });
+  assert.ok(a.sim.balls.basket.z > 2.4, 'released high');
+  assert.ok(a.events('jumpshot').length === 1);
+  // blocked
+  const b = setup();
+  b.sim.balls.basket.h = 1;
+  b.sim.msg(1, { a: 'act', mode: 'jump' });
+  b.sim.msg(2, { a: 'act', mode: 'jump' });
+  b.step(0.4);
+  b.sim.msg(1, { a: 'act', mode: 'shoot', power: 0.55 });
+  b.step(0.5);
+  assert.ok(b.say().some((x) => /blocks P1/.test(x)), b.say().join(' | '));
+  assert.equal(b.sim.bk.a, 0);
+  // no jump, no block
+  const c = setup();
+  c.sim.balls.basket.h = 1;
+  c.go(2, 49, 33);
+  c.sim.msg(1, { a: 'act', mode: 'shoot', power: 0.55 });
+  c.step(1.6);
+  assert.ok(!c.say().some((x) => /blocks/.test(x)));
+  assert.equal(c.sim.bk.a, 2);
 });
 
-test('football: kickoffs are kicked, fielded, or touch back to the 20-yard line', () => {
-  const returned=mk(); returned.add(1,FOOT.x0+8,FOOT_MID.y,0); returned.add(2,FOOT_MID.x+5,FOOT_MID.y,Math.PI);
-  returned.sim.msg(1,{a:'team',sport:'football',team:'A'}); returned.sim.msg(2,{a:'team',sport:'football',team:'B'}); returned.sim.msg(1,{a:'start',sport:'football'});
-  assert.equal(returned.sim.fb.kickoff,true); returned.step(2.2);
-  assert.equal(returned.sim.fb.kickoff,false); assert.equal(returned.sim.balls.football.h,1,'receiver fields the kickoff'); assert.equal(returned.sim.fb.live,true);
-  const touchback=mk(); touchback.add(1,FOOT_MID.x+9,FOOT_MID.y); touchback.add(2,FOOT_MID.x+19,FOOT_MID.y);
-  touchback.sim.msg(1,{a:'team',sport:'football',team:'A'}); touchback.sim.msg(2,{a:'team',sport:'football',team:'B'}); touchback.sim.msg(1,{a:'start',sport:'football'}); touchback.step(3);
-  assert.equal(touchback.sim.fb.kickoff,false); assert.equal(touchback.sim.balls.football.x,FOOT.x0+10); assert.ok(touchback.say().some((x)=>/Touchback/.test(x)));
+test('basketball: bots fill the teams and play without errors', () => {
+  const t = mk(lcg(3));
+  t.add(1, 46, 32, 0);
+  t.sim.msg(1, { a: 'team', sport: 'basket', team: 'A' });
+  t.sim.msg(1, { a: 'fill', sport: 'basket', on: true });
+  t.sim.msg(1, { a: 'start', sport: 'basket' });
+  assert.equal(t.sim.bots.filter((b) => b.sport === 'basket').length, 5);
+  for (let i = 0; i < 150; i++) {
+    t.step(1);
+    t.go(1, 36, 27);
+    if (t.sim.stage('basket') !== 'play') break;
+  }
+  const pts = t.sim.bk.a + t.sim.bk.b;
+  assert.ok(pts > 0, `somebody scored: ${t.sim.bk.a}-${t.sim.bk.b}  ${t.say().slice(-3).join(' | ')}`);
+  for (const b of t.sim.bots) assert.ok(Number.isFinite(b.x) && Number.isFinite(b.y));
+  t.sim.msg(1, { a: 'reset', sport: 'basket' });
+  assert.equal(t.sim.bots.filter((b) => b.sport === 'basket').length, 0);
+});
+
+test('baseball: a better bat sends the ball harder', () => {
+  const speed = (bat: number): number => {
+    const g = baseballGame();
+    g.sim.msg(2, { a: 'act', power: 0.3, px: 0, pz: 0.5 });
+    g.step(0.6);
+    g.sim.msg(1, { a: 'act', mode: 'swing', bat });
+    const b = g.sim.balls.baseball;
+    for (let i = 0; i < 60 && g.sim.bb.phase === 'pitch'; i++) g.step(1 / 30);
+    return Math.hypot(b.vx, b.vy, b.vz);
+  };
+  const w = speed(0), s = speed(3), cheat = speed(99);
+  assert.ok(s > w * 1.2, `${s} vs ${w}`);
+  assert.ok(cheat <= s * 1.001, 'an invalid bat is clamped');
+});
+
+test('Dave, Sam\'s friend: separate yes/no, and the two throw to each other too', () => {
+  const people = new Map<number, ParkPerson>();
+  const sim = new ParkSim(() => {}, (id) => people.get(id) ?? null, lcg(9));
+  people.set(1, { id: 1, name: 'P1', x: 0, y: 0, yaw: 0 });
+  sim.join(1);
+  const step = (s: number) => {
+    for (let i = 0; i < Math.round(s * 30); i++) sim.tick(1 / 30);
+  };
+  step(0.1);
+  assert.deepEqual(sim.bots.map((b) => b.name), ['Sam', 'Dave']);
+  sim.balls.catch.h = 1;
+  sim.msg(1, { a: 'act', power: 0.5, tx: 18, ty: 6 });
+  step(15);
+  assert.ok(sim.balls.catch.h !== -1 && sim.balls.catch.h !== -2, 'neither plays unasked');
+  sim.msg(1, { a: 'sam', play: true, who: 'dave' });
+  const held = new Set<number>();
+  for (let i = 0; i < 120; i++) {
+    step(1);
+    held.add(sim.balls.catch.h);
+    if (sim.balls.catch.h === 1) sim.msg(1, { a: 'act', power: 0.5, tx: 12, ty: 8 });
+  }
+  assert.ok(held.has(-2), 'Dave plays');
+  assert.ok(held.has(-1), 'and passes it to Sam');
 });
 
 test('football: the assigned Center must deliberately snap the ball to the quarterback', () => {

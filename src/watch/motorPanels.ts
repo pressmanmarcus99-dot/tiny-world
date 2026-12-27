@@ -3,10 +3,13 @@
 import { BAITS, MAX_BAG, RODS, SPECIES, fishLine, sellValue, speciesOf } from './fish';
 import { CAR_MODELS, COLORS, MAX_CARS, kindOf, askingPrice, fillCost, modelOf, newCar, repairCost, saleHours, saleReady, tradeInValue, unitPrice, usedToday, valueOf, type Car } from './cars';
 import type { Wallet } from './save';
+import { BATS, owns, sportsShoes, wearItem, type WearItem } from './wardrobe';
 import { GLOWS, PAINTS, WHEEL_NAMES, modPrice, type ModKind } from './mods';
 
 export interface MotorCtx {
   w: Wallet;
+  /** Your avatar id (for the look you wear). */
+  you: number;
   /** The game clock in ms. */
   now: number;
   /** Is this car close enough to the business to be worked on? */
@@ -113,6 +116,7 @@ export function motorPanel(arch: string, title: string, ctx: MotorCtx): MotorPan
   }
   if (arch === 'mods') return modPanel(title, ctx, status);
   if (arch === 'tackle') return tacklePanel(title, ctx);
+  if (arch === 'sports') return sportsPanel(title, ctx);
   const nearCur = !!cur && ctx.near(cur);
   const fill = cur ? fillCost(cur) : { units: 0, cost: 0 };
   const m = cur ? modelOf(cur.model) : undefined;
@@ -127,6 +131,33 @@ export function motorPanel(arch: string, title: string, ctx: MotorCtx): MotorPan
         { id: 'repair', label: `REPAIR  ·  ${Math.round(cur.cond)}% → 100%  ·  ${fmt(repairCost(cur))}`, disabled: !nearCur || repairCost(cur) <= 0 || w.money < repairCost(cur) },
       ] : []),
       ...w.cars.filter((c) => c.id !== cur?.id).map((c) => ({ id: `switch:${c.id}`, label: `DRIVE THIS ONE INSTEAD  ·  ${describe(c)}` })),
+      { id: 'close', label: 'Leave' },
+    ],
+  };
+}
+
+function sportsPanel(title: string, ctx: MotorCtx): MotorPanel {
+  const { w } = ctx;
+  const worn = w.look(ctx.you).shoes;
+  const wearing = wearItem('shoes', worn);
+  const shoe = (it: WearItem): { id: string; label: string; disabled?: boolean; cls?: 'go' } => {
+    const own = owns(w.data.wardrobe, 'shoes', it.id);
+    const eff = it.onField ? `${Math.round((it.onField - 1) * 100)}% faster on fields, ${Math.round((1 - (it.speed ?? 1)) * 100)}% slower elsewhere` : `${Math.round(((it.onCourt ?? 1) - 1) * 100)}% faster on the court, jump ${Math.round(((it.jump ?? 1) - 1) * 100)}% higher`;
+    if (worn === it.id) return { id: `wear:${it.id}`, label: `${it.name.toUpperCase()}  ·  wearing  ·  ${eff}`, disabled: true };
+    return own ? { id: `wear:${it.id}`, label: `PUT ON ${it.name.toUpperCase()}  ·  ${eff}`, cls: 'go' } : { id: `shoe:${it.id}`, label: `${it.name.toUpperCase()}  ·  ${fmt(it.price)}  ·  ${eff}`, disabled: w.money < it.price };
+  };
+  const next = BATS[w.data.bat + 1];
+  return {
+    id: 'motor:sports',
+    title: title.toUpperCase(),
+    lines: [
+      `Balance ${fmt(w.money)}  ·  bat: ${BATS[w.data.bat].name}  ·  shoes: ${wearing?.name ?? 'trainers'}`,
+      'Bats hit harder and have a bigger sweet spot in the park baseball game. Cleats only grip on playing fields (football, baseball), so you are a little slower everywhere else. Basketball shoes make you quick on the court and let you jump higher.',
+      'Buying a pair puts them on. Switch back to street shoes in the clothes store fitting room.',
+    ],
+    buttons: [
+      ...(next ? [{ id: `bat:${w.data.bat + 1}`, label: `${next.name.toUpperCase()}  ·  ${fmt(next.price)}  ·  ${next.blurb}`, disabled: w.money < next.price }] : []),
+      ...sportsShoes().map(shoe),
       { id: 'close', label: 'Leave' },
     ],
   };
@@ -161,6 +192,20 @@ function tacklePanel(title: string, ctx: MotorCtx): MotorPanel {
 export function motorAction(arch: string, id: string, ctx: MotorCtx): MotorResult {
   const { w } = ctx;
   const cur = w.car;
+  if (arch === 'sports') {
+    if (id.startsWith('bat:')) {
+      const lv = Number(id.slice(4));
+      return { toast: w.buyBat(lv) ? `You bought the ${BATS[lv].name}.` : 'You cannot afford that.' };
+    }
+    if (id.startsWith('shoe:') || id.startsWith('wear:')) {
+      const sid = id.slice(5);
+      if (id.startsWith('shoe:') && !w.buyWear('shoes', sid)) return { toast: 'You cannot afford that.' };
+      const l = w.look(ctx.you);
+      w.setLook({ ...l, shoes: sid });
+      return { toast: `You put on the ${wearItem('shoes', sid)?.name ?? 'shoes'}.` };
+    }
+    return { toast: '' };
+  }
   if (arch === 'tackle') {
     if (id === 'sellall') {
       const v = w.sellAllFish();

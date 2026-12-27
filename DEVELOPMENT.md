@@ -553,3 +553,28 @@ Honest limits: delivery, transit, and the other driving shifts themselves still 
 ## v0.44.1 — holiday decorations, visible sales, arrow keys (checkpoint 64)
 - `buildHolidayDecor` (townScene.ts): per holiday, ornaments on every lamp post, twinkling bulb strings (two unlit meshes that alternate), lights on the trees, a wreath, bulbs and two themed props at every door (presents, pumpkins, balloons, stars, flags, flowers), shown on the holiday and during its lead-up. On the day, shops with a mark-down get a red SALE sign over the door, a floating "SALE −25%" tag and "(25% off today)" in the door prompt; inside, prices show "was $X".
 - Arrow keys: Left now turns left and Right turns right (the yaw sign was backwards). `scripts/e2e-arrows.mjs` presses the keys in a real browser and checks the yaw change.
+
+## v0.45.0 — Park football rules
+- Coin flip picks who gets the ball. Phases: lining up (pre) → snap → live → dead. Centre (2nd on the team; a lone player is both) stands over the ball and presses Space to snap to the QB.
+- No offsides for either team: the offence is held behind the ball and the defence past a 1.6 m neutral zone (server `fbLegal`, mirrored on the client; the server sends a `place` event).
+- Space is no longer the dive. **X** dives (offence) / dive-tackles (defence), **Z** smacks the ball out or knocks a pass down, **K** field goal, **J** punt (4th down, QB only).
+- Diving into an offensive player without the ball is pass interference: automatic first down at the foul.
+- Park panel: "Fill empty spots with bots" (football only so far; baseball/basketball bots are still to come, `FILL_OK` in parkGames).
+- Honest limits: the dive is a pose, there are no skeletal arms; kicks are physics but simple.
+
+## v0.46.0 — Park baseball + Sam
+- Anyone on the fielding team who steps on the mound can pitch (no assigned pitcher). Keys 1-9 (number-pad layout) choose where in the strike zone the pitch is aimed (grid shown on screen); a harder throw is faster but wilder.
+- Batting: contact is judged when the ball crosses the plate. The bat is fastest 0.25 s after the swing starts, so timing = how close the ball arrives to that moment; poor timing or contact off the middle gives much weaker hits. Space swings up the middle, C pulls (toward third), V goes the other way; early swings naturally pull, late ones go opposite.
+- Sam: E next to him opens a chat. He only plays catch with you after you say yes, and puts the ball down if you say no (`{a:'sam', play}`).
+- Bots can fill baseball teams (5 a side): they pitch (after a short pause so a human can take the mound), swing, run, field and tag. They are deliberately a bit slow.
+- Honest limits: bot baseball is simple (no stealing, no relay throws; fielders carry the ball to bases rather than throwing).
+
+## v0.47.0 — Park basketball
+- **J** jumps (a parabola, 0.6 m peak; `boost` up to 1.6 for basketball shoes, client-reported and clamped). Release a shot while in the air for a jump shot: released higher, 20% truer. A defender who is jumping beside the ball in the first 0.8 s of a shot can block it (event `block`); a defender on the ground cannot.
+- Bots fill basketball teams (3 a side): the carrier drives and shoots (jump shot when guarded), the rest spread out; on defence the nearest bot pressures, steals and jumps at shots.
+- In football J is still the punt (4th down).
+
+## v0.48.0 — Home Run Sports store, Dave
+- New building **Home Run Sports** (Stadium Drive, by the old park door; arch `sports`) with a counter panel: bats (Wooden, Aluminum, Composite, Slugger Pro: more power and a wider sweet spot, sent with each swing and clamped on the server), **field cleats / pro cleats** (fast only on football and baseball grounds, slightly slower everywhere else; pro cleats beat every street shoe on a field) and **basketball shoes / pro basketball shoes** (fast on the court, higher jumps). Sports shoes are no longer sold in the clothes store. Surface comes from `surfaceAt` in parkGames.
+- Dave, Sam's friend: separate yes/no dialogue; when someone plays with either of them the two also throw to each other.
+- Honest limits: bat tier and shoes are client-reported (a hacked client could claim a better bat); the sports store has a room like the other motor shops.

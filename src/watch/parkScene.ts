@@ -290,12 +290,6 @@ export function ballMesh(k: BallKind): MeshData {
   }
   return b.build();
 }
-export const armMesh = (): MeshData => {
-  const b = new MeshBuilder();
-  b.ellipsoid([0.52, 0, 1.18], 0.48, 0.085, 0.085, 10, 7, () => hex(0xd7a77e));
-  b.ellipsoid([0.98, 0, 1.18], 0.13, 0.105, 0.09, 8, 6, () => hex(0xd7a77e));
-  return b.build();
-};
 export const batMesh = (): MeshData => {
   const b = new MeshBuilder();
   b.box(0.42, 0, 0, 0.84, 0.07, 0.07, hex(0xd2a46a));

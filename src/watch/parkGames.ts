@@ -18,6 +18,24 @@ export const TEAM_COLOR: Record<Team, number> = { A: 0xd8382e, B: 0x2f6fd0 };
 export const FOOT = { x0: -64, x1: -14, y0: -6, y1: 20, zone: 8, goalRed: -22, goalBlue: -56 };
 export const FOOT_MID = { x: (FOOT.x0 + FOOT.x1) / 2, y: (FOOT.y0 + FOOT.y1) / 2 };
 export const FOOT_WIN = 21;
+/** How many play on a side when the bots fill a team. */
+export const TEAM_SIZE: Record<Sport, number> = { football: 3, baseball: 5, basket: 3 };
+/** The goal posts Red kicks at (east end) and Blue kicks at (west end): on the end line, 5.6 m between the uprights, crossbar 3.05 m. */
+export const GOALPOST: Record<Team, { x: number; y: number }> = { A: { x: FOOT.x1, y: FOOT_MID.y }, B: { x: FOOT.x0, y: FOOT_MID.y } };
+export const POST_HALF = 2.8;
+export const CROSSBAR = 3.05;
+/** The neutral zone: before the snap the defence stays this far from the ball, the offence behind it. */
+export const NEUTRAL = 1.6;
+export const dirOf = (t: Team): 1 | -1 => (t === 'A' ? 1 : -1);
+/** Where a player may stand before the snap (no offsides on either team). The offence stays behind the ball, the defence beyond the neutral zone. */
+export function fbLegal(poss: Team, losx: number, offense: boolean, x: number, y: number): { x: number; y: number } {
+  const d = dirOf(poss);
+  let nx = x;
+  if (offense) nx = d > 0 ? Math.min(x, losx - 0.35) : Math.max(x, losx + 0.35);
+  else nx = d > 0 ? Math.max(x, losx + NEUTRAL) : Math.min(x, losx - NEUTRAL);
+  return { x: nx, y: Math.max(FOOT.y0 + 0.4, Math.min(FOOT.y1 - 0.4, y)) };
+}
+export const DIVE = { speed: 7.2, time: 0.45, prone: 0.9, cool: 2.4 };
 export const FOOT_TIME = 360;
 
 // ---- baseball: home plate, three bases 12.7 m along each side, the mound 8.5 m out, a fence 36 m from home.
@@ -205,3 +223,13 @@ export function stepBall(b: Ball, dt: number): BallEvents {
 
 export const speed2 = (b: Ball): number => Math.hypot(b.vx, b.vy);
 export const resting = (b: Ball): boolean => b.z <= BALL_R[b.k] + 0.001 && Math.hypot(b.vx, b.vy) < 0.15 && Math.abs(b.vz) < 0.3;
+
+/** What a player stands on: the football and baseball grounds count as fields, the court as the court. */
+export function surfaceAt(x: number, y: number): 'field' | 'court' | 'other' {
+  if (x >= COURT.x0 - 1 && x <= COURT.x1 + 1 && y >= COURT.y0 - 1 && y <= COURT.y1 + 1) return 'court';
+  if (x >= FOOT.x0 && x <= FOOT.x1 && y >= FOOT.y0 && y <= FOOT.y1) return 'field';
+  if (y <= DIA.hy + 2 * DIA.b + 8 && Math.hypot(x - DIA.hx, y - DIA.hy) <= DIA.fence + 2) return 'field';
+  return 'other';
+}
+/** Which sports have bots that can fill the teams (the park panel's "Fill with bots" switch). */
+export const FILL_OK: Record<Sport, boolean> = { football: true, baseball: true, basket: true };

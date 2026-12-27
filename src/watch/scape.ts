@@ -415,6 +415,7 @@ export const BLDS: ReadonlyArray<Bld> = [
   { id: 'bikes', title: 'Two-Wheel Cycles showroom', L: 20, desk: 'the sales desk (motorcycles)', cars: 4, lifts: 0, benches: 1, kiosk: false },
   { id: 'boatshop', title: 'Harbor Boats & Marine', L: 20, desk: 'the boat counter (boats, fuel, repairs)', cars: 2, lifts: 0, benches: 1, kiosk: false },
   { id: 'tackle', title: 'Hook & Line Tackle Shop', L: 18, desk: 'the tackle counter (rods, bait, selling fish)', cars: 0, lifts: 0, benches: 1, kiosk: false },
+  { id: 'sportsstore', title: 'Home Run Sports', L: 20, desk: 'the sports counter (bats, cleats, basketball shoes)', cars: 0, lifts: 0, benches: 1, kiosk: false },
   { id: 'station', title: 'Central Station concourse', L: 32, desk: 'the ticket office (journeys and passes)', cars: 0, lifts: 0, benches: 4, kiosk: true },
   { id: 'ferry', title: 'Harbor Ferry Terminal', L: 22, desk: 'the ticket booth (sailings)', cars: 0, lifts: 0, benches: 3, kiosk: true },
   { id: 'airterm', title: 'Airport terminal', L: 34, desk: 'the check-in desk (flights)', cars: 0, lifts: 0, benches: 5, kiosk: true },

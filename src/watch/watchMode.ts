@@ -564,11 +564,12 @@ export class WatchMode {
       get net() {
         return self.world;
       },
-      others: () => (this.world.crowdPlace === this.desiredPlace() ? this.world.crowd.map((p) => ({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pose: p.pose === 'sit' ? ('sit' as const) : ('stand' as const) })) : []),
+      others: () => (this.world.crowdPlace === this.desiredPlace() ? this.world.crowd.map((p) => ({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pose: p.pose === 'sit' ? ('sit' as const) : p.pose === 'lie' ? ('lie' as const) : ('stand' as const) })) : []),
     });
     this.park = new ParkClient({
       game,
       walker: this.walker,
+      gear: () => ({ shoes: this.wallet.look(this.world.you.id).shoes, bat: this.wallet.data.bat }),
       avatarMesh: (c, p, i) => this.avatarMesh(c, p, i),
       drawYou: (m, pose) => {
         const me = this.world.you.id;
@@ -585,7 +586,7 @@ export class WatchMode {
         return self.world;
       },
       season: () => this.seasonNow(),
-      others: () => (this.world.crowdPlace === 'park' ? this.world.crowd.map((p) => ({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pose: p.pose === 'sit' ? ('sit' as const) : ('stand' as const) })) : []),
+      others: () => (this.world.crowdPlace === 'park' ? this.world.crowd.map((p) => ({ id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pose: p.pose === 'sit' ? ('sit' as const) : p.pose === 'lie' ? ('lie' as const) : ('stand' as const) })) : []),
     });
     this.arena = new ArenaClient({ game, world: this.world, avatarMesh: (c, p, i) => this.avatarMesh(c, p, i), hud: ui.arenaHud, setTags: (t) => ui.setTags(t) });
     this.world.onArenaJoined = (m) => {
@@ -1991,7 +1992,7 @@ export class WatchMode {
     };
   }
   private motorCtx(q: (typeof BUILDINGS)[number]): Parameters<typeof motorPanel>[2] {
-    return { w: this.wallet, now: this.clockNow(), near: this.carNearDoor(q), trade: this.motorTrade, page: this.motorPage, slip: () => this.freeSlip(), spot: () => spawnSpot(q.door, outYaw(q.facing), (x, y) => townBlocked(x, y, 0.1)) ?? { x: q.door.x + Math.cos(outYaw(q.facing)) * 6, y: q.door.y + Math.sin(outYaw(q.facing)) * 6, yaw: outYaw(q.facing) + Math.PI / 2 } };
+    return { w: this.wallet, you: this.world.you.id, now: this.clockNow(), near: this.carNearDoor(q), trade: this.motorTrade, page: this.motorPage, slip: () => this.freeSlip(), spot: () => spawnSpot(q.door, outYaw(q.facing), (x, y) => townBlocked(x, y, 0.1)) ?? { x: q.door.x + Math.cos(outYaw(q.facing)) * 6, y: q.door.y + Math.sin(outYaw(q.facing)) * 6, yaw: outYaw(q.facing) + Math.PI / 2 } };
   }
   private motorPage = 'main';
   /** The first boat slip with nothing moored in it. */
