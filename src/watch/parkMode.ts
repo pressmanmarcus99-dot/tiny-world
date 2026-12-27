@@ -373,15 +373,16 @@ export class ParkClient {
     const g = this.snap[s];
     const roster = (this.snap.roster?.[s] ?? []) as Array<[number, Team]>;
     const names = this.names();
+    const roles = new Map<number, string>((this.snap.roles?.[s] ?? []) as Array<[number, string]>);
     const mine = this.myTeam(s);
-    const key = JSON.stringify([g, roster, mine, this.snap.botFill?.[s]]);
+    const key = JSON.stringify([g, roster, [...roles], mine, this.snap.botFill?.[s]]);
     if (key === this.panelKey) return;
     this.panelKey = key;
     const list = (t: Team): string => {
-      const ns = roster.filter((r) => r[1] === t).map((r) => names.get(r[0]) ?? 'Player');
+      const ns = roster.filter((r) => r[1] === t).map((r) => `${names.get(r[0]) ?? 'Player'} — ${roles.get(r[0]) ?? 'Unassigned'}`);
       return `${TEAM_NAME[t]} team: ${ns.length ? ns.join(', ') : 'nobody yet'}`;
     };
-    const lines = [this.scoreText(s), list('A'), list('B'), ...(this.msgs[s] || g.msg ? [String(g.msg || this.msgs[s])] : []), ...this.rulesFor(s)];
+    const lines = [this.scoreText(s), list('A'), list('B'), `Your position: ${roles.get(this.me) ?? 'Unassigned'} · press R to change`, ...(this.msgs[s] || g.msg ? [String(g.msg || this.msgs[s])] : []), ...this.rulesFor(s)];
     if (s === 'baseball') {
       const lineup = (team: Team) => (g.battingOrder?.[team] ?? roster.filter((r) => r[1] === team).map((r) => r[0])) as number[];
       const display = (team: Team) => lineup(team).map((pid, i) => `${i + 1}. ${names.get(pid) ?? 'Player'}`).join(' · ') || 'Waiting for lineup';
@@ -401,7 +402,7 @@ export class ParkClient {
         { id: 'start', label: g.st === 'over' ? 'Play again' : 'Start game', cls: 'go' as const, disabled: !both || !lobby },
         ...(mine ? [{ id: 'reset', label: 'New game', cls: 'warn' as const }] : []),
         { id: 'bots', label: this.snap.botFill?.[s] ? '✓ Bot fill enabled · Turn off' : 'Add computer players (bot fill)', disabled: !lobby },
-        { id: 'roles', label: 'Assign roles (R)' },
+        { id: 'roles', label: 'Choose your position (R)' },
         { id: 'close', label: 'Close' },
       ],
     });
@@ -557,6 +558,16 @@ export class ParkClient {
     const near = p ? Math.max(0.1, 1 - Math.hypot(p.x - me.x, p.y - me.y) / 40) : 0.6;
     const v = 0.1 * near;
     switch (e.e) {
+      case 'position':
+        if (id === this.me) {
+          this.ctx.walker.x = Number(e.x) || 0;
+          this.ctx.walker.y = Number(e.y) || 0;
+          this.ctx.walker.yaw = Number(e.yaw) || 0;
+          this.ctx.walker.z = 0;
+          this.ctx.walker.moving = false;
+          this.seatAt = null;
+        }
+        break;
       case 'say':
         if (e.text) {
           this.ctx.toast(String(e.text), 3200);

@@ -530,3 +530,45 @@ test('football: the assigned Center must deliberately snap the ball to the quart
   assert.equal(t.sim.fb.live, true, 'the snap starts the play');
   assert.ok(t.events('snap').length > 0, 'the snap is recorded');
 });
+
+test('joining a team assigns a playable role and moves the player to that position', () => {
+  const people = new Map<number, ParkPerson>();
+  const sim = new ParkSim(() => {}, (id) => people.get(id) ?? null, () => 0.5,
+    (id, x, y, yaw) => {
+      const p = people.get(id);
+      if (p) { p.x = x; p.y = y; p.yaw = yaw; }
+    });
+  people.set(1, { id: 1, name: 'Player', x: 0, y: 0, yaw: 0 });
+  sim.join(1);
+  sim.msg(1, { a: 'team', sport: 'baseball', team: 'A' });
+  assert.equal(sim.roles.baseball.get(1), 'First Base');
+  assert.ok(Math.hypot(people.get(1)!.x - BASES[0].x, people.get(1)!.y - BASES[0].y) < 0.01,
+    'the player starts at their assigned fielding position');
+  sim.msg(1, { a: 'role', sport: 'baseball', role: 'Batter' });
+  assert.ok(Math.hypot(people.get(1)!.x - BATTER_BOX.x, people.get(1)!.y - BATTER_BOX.y) < 0.01,
+    'choosing Batter moves the player to home plate');
+});
+
+test('sports bots move at a human-readable pace instead of teleporting', () => {
+  const t = mk();
+  t.add(1, FOOT_MID.x - 10, FOOT_MID.y, 0);
+  t.add(2, FOOT_MID.x + 10, FOOT_MID.y, Math.PI);
+  t.sim.msg(1, { a: 'team', sport: 'football', team: 'A' });
+  t.sim.msg(2, { a: 'team', sport: 'football', team: 'B' });
+  t.sim.msg(1, { a: 'botFill', sport: 'football', enabled: true });
+  t.sim.msg(1, { a: 'start', sport: 'football' });
+  const readBots = () => {
+    t.sim.snapshot(1);
+    const snapshots = t.out.filter((v) => v.m.type === 'pk');
+    const snap = snapshots[snapshots.length - 1]?.m;
+    return (snap?.bots ?? []) as Array<[number, string, number, number, number]>;
+  };
+  const before = new Map(readBots().filter((b) => b[0] < -1).map((b) => [b[0], [b[2], b[3]]]));
+  t.step(0.1);
+  for (const bot of readBots().filter((b) => b[0] < -1)) {
+    const old = before.get(bot[0]);
+    if (!old) continue;
+    assert.ok(Math.hypot(bot[2] - old[0], bot[3] - old[1]) < 0.4,
+      `${bot[1]} should move gradually over 0.1 seconds`);
+  }
+});
