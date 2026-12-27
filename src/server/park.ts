@@ -328,6 +328,7 @@ export class ParkSim {
       center.y = f.los.y;
       center.yaw = f.poss === 'A' ? 0 : Math.PI;
     }
+    this.positionRoster('football');
   }
   private resetGame(s: Sport): void {
     if (s === 'football') this.fb = this.newFootball();
@@ -851,6 +852,7 @@ export class ParkSim {
     const fld = this.idsOf(other(t));
     if (!fld.includes(bb.pitcher) || this.roles.baseball.get(bb.pitcher) !== 'Pitcher') bb.pitcher = fld.find(id => this.roles.baseball.get(id) === 'Pitcher') ?? fld[0] ?? 0;
     this.put(this.balls.baseball, MOUND.x, MOUND.y);
+    this.positionRoster('baseball');
     const b = this.person(bb.batter);
     if (b) this.say(`${TEAM_NAME[t]} up: ${b.name} at bat. Pitcher: stand on the mound and throw. Batter: stand at the plate and swing (Space).`, 'baseball');
   }
@@ -1163,7 +1165,7 @@ export class ParkSim {
         else{const lane=(Math.abs(b.id)%3)-1;move(b,holder!.x+(team==='A'?1:-1)*5,holder!.y+lane*4.5);}
       }else{
         const batting:Team=this.bb.top?'A':'B',fielding=other(batting);
-        if(this.bb.batter===b.id){move(b,BATTER_BOX.x,BATTER_BOX.y,4);if(this.bb.phase==='pitch'&&ball.z>.25&&ball.z<1.9&&ball.y>DIA.hy+.25&&ball.y<DIA.hy+2.4&&Math.abs(ball.x-DIA.hx)<1.3&&this.cool('botswing'+b.id,.8))this.swing(b.id,b,'swing');}
+        if(this.bb.batter===b.id){move(b,BATTER_BOX.x,BATTER_BOX.y,2.6);if(this.bb.phase==='pitch'&&ball.z>.25&&ball.z<1.9&&ball.y>DIA.hy+.25&&ball.y<DIA.hy+2.4&&Math.abs(ball.x-DIA.hx)<1.3&&this.cool('botswing'+b.id,.8))this.swing(b.id,b,'swing');}
         else if(this.bb.pitcher===b.id&&this.bb.phase==='wait'){move(b,MOUND.x,MOUND.y,2.8);if(ball.h===b.id&&this.cool('botpitch'+b.id,2.8))this.pitch(b.id,ball,{x:b.x,y:b.y,z:1.5},.58);}
         else if(this.bb.runners.some(r=>r.id===b.id)){const r=this.bb.runners.find(r=>r.id===b.id)!,base=BASES[Math.min(3,r.last)];move(b,base.x,base.y,2.9);}
         else if(team===fielding){
