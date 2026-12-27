@@ -427,6 +427,12 @@ export class Social {
       return c && c.place === 'park' && c.pos ? { id, name: c.name, x: c.pos.x, y: c.pos.y, yaw: c.pos.yaw } : null;
     },
     () => this.rng(),
+    (id, x, y, yaw) => {
+      const c = this.conns.get(id);
+      if (c?.place === 'park' && c.pos) {
+        c.pos.x = x; c.pos.y = y; c.pos.yaw = yaw; c.pos.z = 0; c.pos.pose = 'stand';
+      }
+    },
   );
   parkMsg(id: number, m: Record<string, unknown>): void {
     if (this.conns.get(id)?.place === 'park') this.park.msg(id, m);
