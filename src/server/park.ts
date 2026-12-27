@@ -233,6 +233,7 @@ export class ParkSim {
               const batting: Team = this.bb.top ? 'A' : 'B';
               const team = this.team(id, sport);
               if (team === batting && m.role === 'Batter') this.bb.batter = id;
+              else if (team === batting && this.bb.batter === id) this.bb.batter = 0;
               if (team !== batting && m.role === 'Pitcher') this.bb.pitcher = id;
             }
             this.placeInRole(id, sport);
@@ -289,7 +290,7 @@ export class ParkSim {
     } else if (sport === 'baseball') {
       const role = this.roles.baseball.get(id) ?? '';
       const batting: Team = this.bb.top ? 'A' : 'B';
-      if (id === this.bb.batter || (role === 'Batter' && team === batting)) {
+      if (id === this.bb.batter || (this.bb.st !== 'play' && role === 'Batter' && team === batting)) {
         x = BATTER_BOX.x; y = BATTER_BOX.y; yaw = Math.PI / 2;
       } else if (role === 'Pitcher') { x = MOUND.x; y = MOUND.y; yaw = -Math.PI / 2; }
       else if (role === 'Catcher') { x = DIA.hx; y = DIA.hy - 3.1; yaw = Math.PI / 2; }
