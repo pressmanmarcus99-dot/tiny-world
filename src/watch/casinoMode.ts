@@ -63,7 +63,7 @@ export class CasinoClient {
   private raise = 0;
   private hud: HTMLDivElement;
   private layer: HTMLDivElement;
-  private actionNotices: HTMLDivElement;
+  private pokerBar: HTMLDivElement;
   private pool: HTMLDivElement[] = [];
   private meshes: { card: GpuMesh; back: GpuMesh; chips: Map<number, GpuMesh>; wheel: GpuMesh; ball: GpuMesh; layout: GpuMesh; frame: GpuMesh; ring: GpuMesh; puck: GpuMesh; button: GpuMesh } | null = null;
   private spin = new Map<string, { at: number; n: number }>();
@@ -74,9 +74,9 @@ export class CasinoClient {
     this.hud.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:30;background:rgba(10,12,20,.86);color:#fff;border-radius:12px;padding:10px 16px;font:600 14px system-ui,sans-serif;text-align:center;pointer-events:none;display:none;max-width:92vw;line-height:1.45;white-space:pre-line';
     this.layer = document.createElement('div');
     this.layer.style.cssText = 'position:fixed;inset:0;z-index:4;pointer-events:none;overflow:hidden;display:none';
-    this.actionNotices = document.createElement('div');
-    this.actionNotices.style.cssText = 'position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:80;display:flex;flex-direction:column;align-items:center;gap:8px;width:min(440px,calc(100vw - 24px));pointer-events:none';
-    document.body.append(this.hud, this.layer, this.actionNotices);
+    this.pokerBar = document.createElement('div');
+    this.pokerBar.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:85;width:min(920px,calc(100vw - 24px));display:none;padding:12px 16px;border-radius:12px;background:rgba(255,221,91,.97);color:#20242a;border:1px solid #d5ad31;box-shadow:0 5px 24px rgba(0,0,0,.32);font:600 13px/1.4 system-ui,sans-serif;pointer-events:none';
+    document.body.append(this.hud, this.layer, this.pokerBar);
   }
   get active(): boolean { return !!this.seated || !!this.buy; }
   /** Walk up to a seat and press E. */
@@ -98,6 +98,7 @@ export class CasinoClient {
     this.buy = null;
     this.hud.style.display = 'none';
     this.layer.style.display = 'none';
+    this.pokerBar.style.display = 'none';
   }
 
   private snap(): Msg | undefined { return this.seated ? this.c.net.casinoSnap.get(this.seated.t.id) : undefined; }
@@ -215,21 +216,6 @@ export class CasinoClient {
     return best.id;
   }
 
-  /** Phone-style yellow activity banner for each poker action at this table. */
-  private notifyPokerAction(message: string): void {
-    const notice = document.createElement('div');
-    notice.textContent = message.replace(/[.!]+$/, '');
-    notice.style.cssText = 'width:100%;padding:11px 16px;border-radius:9px;background:#ffd84d;color:#20242a;border:1px solid #e3b92f;box-shadow:0 5px 20px rgba(0,0,0,.28);font:700 14px/1.35 system-ui,sans-serif;text-align:center;opacity:0;transform:translateY(-8px);transition:opacity .16s ease,transform .16s ease';
-    this.actionNotices.append(notice);
-    while (this.actionNotices.children.length > 4) this.actionNotices.firstElementChild?.remove();
-    requestAnimationFrame(() => { notice.style.opacity = '1'; notice.style.transform = 'translateY(0)'; });
-    window.setTimeout(() => {
-      notice.style.opacity = '0';
-      notice.style.transform = 'translateY(-8px)';
-      window.setTimeout(() => notice.remove(), 220);
-    }, 3400);
-  }
-
   /** Server events: seated, stack, cash, errors, table talk. */
   private events(): void {
     const net = this.c.net;
@@ -259,9 +245,7 @@ export class CasinoClient {
       } else if (m.k === 'log' && this.seated && m.t === this.seated.t.id) {
         const message = String(m.text);
         this.lines.push(message);
-        if (/\b(folded|folds|checked|checks|called|calls|raised to|raises to|all in|won)\b/i.test(message)) {
-          this.notifyPokerAction(message);
-        }
+
       }
     }
     if (this.lines.length > 4) this.lines.splice(0, this.lines.length - 4);
@@ -296,10 +280,9 @@ export class CasinoClient {
       return `${top}\nOn the table ${money(mine)}\n${act}\n${keys}`;
     }
     const mine = snap?.toAct === s.k ? snap.legal : null;
-    const tail = this.lines.length ? '\n' + this.lines.join(' · ') : '';
-    const pokerKeys = 'KEYS: Z fold · X call/check · C raise · V all-in';
+    const pokerKeys = 'Z fold · X call/check · C raise · V all-in';
     const act = !snap || snap.ph === 'wait' ? 'Waiting for players…' : mine ? `YOUR TURN (${snap.left}s)  Z fold · X ${mine.canCheck ? 'check' : `call ${money(mine.call)}`}${mine.canRaise ? ` · C raise to ${money(this.raise || mine.minTo)} (↑ ↓ ← min → pot)` : ''} · V all in` : snap.ph === 'show' ? 'Showdown' : `Waiting for ${snap.seats?.[snap.toAct]?.name ?? 'the dealer'}…`;
-    return `${top}\n${act}\n${pokerKeys} · ↑/↓ adjust raise\n${keys}${tail}`;
+    return `${top}\n${act}\n${pokerKeys} · ↑/↓ adjust raise\n${keys}`;
   }
 
   // ------------------------------------------------------------------ camera and frame
@@ -322,6 +305,7 @@ export class CasinoClient {
       if (this.seated || this.buy) this.leave();
       this.hud.style.display = 'none';
       this.layer.style.display = 'none';
+      this.pokerBar.style.display = 'none';
       this.lastText = '';
       if (!this.waiting && !this.awaitCash && !this.seated && this.c.wallet.data.tableChips > 0 && this.c.net.casinoEvents.length === 0) {
         this.c.wallet.add(this.c.wallet.data.tableChips);
@@ -330,6 +314,23 @@ export class CasinoClient {
       }
     }
   }
+  private updatePokerBar(): void {
+    const s = this.seated;
+    const snap = this.snap();
+    if (!s || s.t.game !== 'hold' || !snap) { this.pokerBar.style.display = 'none'; return; }
+    const seats = (snap.seats ?? []) as Array<Msg | null>;
+    const stacks = seats.map((q) => q ? `${q.name}: ${money(q.stack)}${q.folded ? ' (folded)' : q.allIn ? ' (all-in)' : ''}` : '').filter(Boolean).join('  ·  ');
+    const recent = this.lines.slice(-5).join('  →  ');
+    const mine = snap.toAct === s.k ? snap.legal : null;
+    let prompt = snap.ph === 'wait' ? 'Waiting for players…' : mine
+      ? (mine.canCheck ? 'Your turn: Check, raise, or fold?' : `Your turn: ${mine.call ? `Call ${money(mine.call)}, raise, or fold?` : 'Raise or fold?'}`)
+      : snap.ph === 'show' ? 'Showdown' : `Waiting for ${snap.seats?.[snap.toAct]?.name ?? 'the next player'}…`;
+    const board = (snap.board ?? []) as Card[];
+    const boardText = board.length ? `Board: ${board.map((c) => `${RANKS[c.r]}${SUITS[c.s]}`).join('  ')}` : 'Waiting for the first cards…';
+    this.pokerBar.innerHTML = `<div style="font-weight:800;font-size:14px;margin-bottom:4px">POKER TABLE · POT ${money(snap.pot ?? 0)}</div><div style="margin-bottom:5px">${stacks || 'No players seated'}</div><div style="margin-bottom:5px">${recent || 'The hand is about to begin.'}</div><div style="font-weight:800;margin-bottom:4px">${prompt}</div><div style="font-size:11px">${boardText} · Z Fold · X Call/Check · C Raise · V All-in</div>`;
+    this.pokerBar.style.display = 'block';
+  }
+
   update(): void {
     this.events();
     if (this.seated && !this.me() && this.c.net.casinoSnap.has(this.seated.t.id) && !this.standing) {
@@ -337,6 +338,7 @@ export class CasinoClient {
       this.seated = null;
       this.c.stand();
     }
+    this.updatePokerBar();
     const txt = this.text();
     if (txt !== this.lastText) {
       this.lastText = txt;
