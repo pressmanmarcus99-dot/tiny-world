@@ -63,6 +63,7 @@ export class CasinoClient {
   private raise = 0;
   private hud: HTMLDivElement;
   private layer: HTMLDivElement;
+  private actionNotices: HTMLDivElement;
   private pool: HTMLDivElement[] = [];
   private meshes: { card: GpuMesh; back: GpuMesh; chips: Map<number, GpuMesh>; wheel: GpuMesh; ball: GpuMesh; layout: GpuMesh; frame: GpuMesh; ring: GpuMesh; puck: GpuMesh; button: GpuMesh } | null = null;
   private spin = new Map<string, { at: number; n: number }>();
@@ -73,7 +74,9 @@ export class CasinoClient {
     this.hud.style.cssText = 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:30;background:rgba(10,12,20,.86);color:#fff;border-radius:12px;padding:10px 16px;font:600 14px system-ui,sans-serif;text-align:center;pointer-events:none;display:none;max-width:92vw;line-height:1.45;white-space:pre-line';
     this.layer = document.createElement('div');
     this.layer.style.cssText = 'position:fixed;inset:0;z-index:4;pointer-events:none;overflow:hidden;display:none';
-    document.body.append(this.hud, this.layer);
+    this.actionNotices = document.createElement('div');
+    this.actionNotices.style.cssText = 'position:fixed;top:18px;left:50%;transform:translateX(-50%);z-index:80;display:flex;flex-direction:column;align-items:center;gap:8px;width:min(440px,calc(100vw - 24px));pointer-events:none';
+    document.body.append(this.hud, this.layer, this.actionNotices);
   }
   get active(): boolean { return !!this.seated || !!this.buy; }
   /** Walk up to a seat and press E. */
@@ -212,6 +215,21 @@ export class CasinoClient {
     return best.id;
   }
 
+  /** Phone-style yellow activity banner for each poker action at this table. */
+  private notifyPokerAction(message: string): void {
+    const notice = document.createElement('div');
+    notice.textContent = message.replace(/[.!]+$/, '');
+    notice.style.cssText = 'width:100%;padding:11px 16px;border-radius:9px;background:#ffd84d;color:#20242a;border:1px solid #e3b92f;box-shadow:0 5px 20px rgba(0,0,0,.28);font:700 14px/1.35 system-ui,sans-serif;text-align:center;opacity:0;transform:translateY(-8px);transition:opacity .16s ease,transform .16s ease';
+    this.actionNotices.append(notice);
+    while (this.actionNotices.children.length > 4) this.actionNotices.firstElementChild?.remove();
+    requestAnimationFrame(() => { notice.style.opacity = '1'; notice.style.transform = 'translateY(0)'; });
+    window.setTimeout(() => {
+      notice.style.opacity = '0';
+      notice.style.transform = 'translateY(-8px)';
+      window.setTimeout(() => notice.remove(), 220);
+    }, 3400);
+  }
+
   /** Server events: seated, stack, cash, errors, table talk. */
   private events(): void {
     const net = this.c.net;
@@ -238,7 +256,13 @@ export class CasinoClient {
         if (m.a === 'sit' && this.pendingBuy) { this.c.wallet.add(this.pendingBuy); this.c.wallet.data.tableChips = 0; this.pendingBuy = 0; this.pendingSeat = null; this.waiting = false; }
         else if (m.a === 'top' && this.pendingTop) { this.c.wallet.add(this.pendingTop); this.c.wallet.data.tableChips -= this.pendingTop; this.pendingTop = 0; }
         this.c.toast(String(m.text), 2600);
-      } else if (m.k === 'log' && this.seated && m.t === this.seated.t.id) this.lines.push(String(m.text));
+      } else if (m.k === 'log' && this.seated && m.t === this.seated.t.id) {
+        const message = String(m.text);
+        this.lines.push(message);
+        if (/\b(folded|folds|checked|checks|called|calls|raised to|raises to|all in|won)\b/i.test(message)) {
+          this.notifyPokerAction(message);
+        }
+      }
     }
     if (this.lines.length > 4) this.lines.splice(0, this.lines.length - 4);
   }
@@ -273,8 +297,9 @@ export class CasinoClient {
     }
     const mine = snap?.toAct === s.k ? snap.legal : null;
     const tail = this.lines.length ? '\n' + this.lines.join(' · ') : '';
+    const pokerKeys = 'KEYS: Z fold · X call/check · C raise · V all-in';
     const act = !snap || snap.ph === 'wait' ? 'Waiting for players…' : mine ? `YOUR TURN (${snap.left}s)  Z fold · X ${mine.canCheck ? 'check' : `call ${money(mine.call)}`}${mine.canRaise ? ` · C raise to ${money(this.raise || mine.minTo)} (↑ ↓ ← min → pot)` : ''} · V all in` : snap.ph === 'show' ? 'Showdown' : `Waiting for ${snap.seats?.[snap.toAct]?.name ?? 'the dealer'}…`;
-    return `${top}\n${act}\n${keys}${tail}`;
+    return `${top}\n${act}\n${pokerKeys} · ↑/↓ adjust raise\n${keys}${tail}`;
   }
 
   // ------------------------------------------------------------------ camera and frame

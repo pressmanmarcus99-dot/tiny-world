@@ -438,7 +438,7 @@ class Holdem extends Table {
     const call = legal(h)?.call ?? 0;
     const err = holdemAct(h, k, a);
     if (err) return err;
-    this.log(a.m === 'fold' ? `${name} folds.` : a.m === 'check' ? `${name} checks.` : a.m === 'call' ? `${name} calls ${call}.` : a.m === 'allin' ? `${name} is all in.` : `${name} raises to ${(a as { to: number }).to}.`);
+    this.log(a.m === 'fold' ? `${name} folded.` : a.m === 'check' ? `${name} checked.` : a.m === 'call' ? `${name} called ${call}.` : a.m === 'allin' ? `${name} went all in.` : `${name} raised to ${(a as { to: number }).to}.`);
     this.syncAll();
     if (h.street === 'show') return this.finish();
     if (h.street !== before) this.log(h.street === 'flop' ? 'The flop.' : h.street === 'turn' ? 'The turn.' : 'The river.');
