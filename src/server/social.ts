@@ -9,6 +9,7 @@ import { hourAt } from '../watch/gameClock';
 import { payMul } from '../watch/geo';
 import { MENUS } from '../watch/scape';
 import { ParkSim } from './park';
+import { CasinoSim } from './casino';
 import { PARK_ORIGIN, inParkZone } from '../watch/city';
 import { RESALE } from '../watch/goods';
 /** Job pay earned so far that an account needs before it may claim shifts in a city of this tier. */
@@ -383,6 +384,7 @@ export class Social {
   // ---------------------------------------------------------------- places and avatars
   private leavePlace(c: Conn): void {
     this.park.leave(c.id);
+    this.casino.leave(c.id);
     if (c.cars?.length) for (const o of this.members(c.place)) if (o.id !== c.id) this.send(o.id, { type: 'parked', id: c.id, cars: [] });
     this.rides.delete(c.id);
     this.dineDrop(c);
@@ -402,6 +404,7 @@ export class Social {
     }
     this.leavePlace(c);
     c.place = place;
+    if (place.endsWith(':bld:casino')) this.casino.join(id);
     for (const o of this.members(place)) if (o.id !== c.id && o.cars?.length) this.send(id, { type: 'parked', id: o.id, cars: o.cars });
     this.pushCars(c);
     this.dineAvail(c);
@@ -434,6 +437,17 @@ export class Social {
   );
   parkMsg(id: number, m: Record<string, unknown>): void {
     if (this.park.members.has(id)) this.park.msg(id, m);
+  }
+
+  // ---------------------------------------------------------------- the casino
+  /** Lucky Strike: everybody inside shares the tables. */
+  readonly casino: CasinoSim = new CasinoSim(
+    (id, m) => this.send(id, m),
+    (id) => this.conns.get(id)?.name ?? 'Guest',
+    () => this.rng(),
+  );
+  casinoMsg(id: number, m: Record<string, unknown>): void {
+    this.casino.msg(id, m);
   }
 
   // ---------------------------------------------------------------- shared cars
@@ -508,6 +522,7 @@ export class Social {
 
   tick(dt: number): void {
     this.park.tick(dt);
+    this.casino.tick(dt);
     this.crowdClock += dt;
     this.saveClock += dt;
     if (this.saveClock > 30) {

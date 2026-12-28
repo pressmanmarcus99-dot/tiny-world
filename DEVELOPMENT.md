@@ -601,3 +601,11 @@ Honest limits: delivery, transit, and the other driving shifts themselves still 
 - Building `casino` on Stadium Drive (`arch: 'casino'`, `BLDS` entry, `casinoFloor` in scape.ts): 4 tables with dealers and 4 machines, felt, wheel, cabinets, neon.
 - Honest limit: money and dealing are client side like every shop, so it is not tamper-proof and not shared between players.
 - Tests: `tests/casino.test.ts`, a casino test in `tests/scape.test.ts`; browser check `scripts/e2e-casino.mjs`.
+
+## v0.53.0 — Casino tables, multiplayer, Texas hold'em, high stakes
+- Blackjack, roulette and hold'em are now real tables: `src/watch/casinoMode.ts` seats you, puts the camera over your shoulder and draws cards, chips, wheel and ball as 3D meshes (card faces and amounts are labels pinned to them). Keys, not menus: F stand, T add chips, [ ] chip; blackjack ↑↓ bet / Space / H S D; roulette arrows + Space / C; hold'em Z fold, X check/call, C raise (↑↓←→), V all in. Video poker machines by the door still use a small panel.
+- `src/server/casino.ts` (`CasinoSim`): the server deals and runs the clocks. Everyone in `...:bld:casino` shares nine tables (`src/watch/casinoTables.ts`): floor, high-limit and VIP stakes (bets up to $100,000, hold'em blinds up to $1,000/$2,000). Blackjack shoe of six decks, up to five seats; shared roulette wheel; hold'em with house players (bots) when fewer than three people sit.
+- `src/watch/holdem.ts`: hand evaluator and betting engine (blinds, min raises, short all-ins, side pots, showdown).
+- Chips on a table are your buy-in. `data.tableChips` mirrors them so a dropped connection gives them back as cash on the next load (last known stack, not live).
+- Honest limits: money is client side, so a tampered client could cheat; deal and payouts are server side.
+- Tests: `tests/holdem.test.ts`, `tests/casinoServer.test.ts`, `tests/casinoClient.test.ts`; two-browser check `scripts/e2e-casino.mjs`.

@@ -126,6 +126,8 @@ export interface SaveData {
   ticket: boolean;
   /** The game week (day / 7) the ticket was last paid for; null for tickets bought before it was a subscription. */
   ticketWeek: number | null;
+  /** Chips you have on a casino table right now (given back as cash if you are not seated when the game loads). */
+  tableChips: number;
   /** Ad-Free Pass: no video commercials. */
   adFree: boolean;
   /** Fishing: the catch in your bag, your rod level, bait in stock (worms, shrimp, glow lures) and the heaviest of each kind you have caught. */
@@ -221,6 +223,7 @@ export function newSave(): SaveData {
     weapon: 'gloves',
     ticket: false,
     ticketWeek: null,
+    tableChips: 0,
     adFree: false,
     fish: [],
     rod: 0,
@@ -318,6 +321,7 @@ function sane(d: unknown): SaveData | null {
     energy: Number.isFinite(s.energy) ? Math.max(0, Math.min(100, s.energy)) : base.energy,
     weapon: typeof s.weapon === 'string' && PICKABLE.includes(s.weapon) ? s.weapon : base.weapon,
     ticket: s.ticket === true,
+    tableChips: Number.isFinite((s as { tableChips?: unknown }).tableChips) ? Math.max(0, Math.floor(Number((s as { tableChips?: unknown }).tableChips))) : 0,
     ticketWeek: Number.isFinite((s as { ticketWeek?: unknown }).ticketWeek) ? Math.floor(Number((s as { ticketWeek?: unknown }).ticketWeek)) : null,
     adFree: s.adFree === true,
     fish: cleanFish(s.fish).slice(0, MAX_BAG),

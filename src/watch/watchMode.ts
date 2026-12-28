@@ -66,6 +66,7 @@ import { awayPanel, gameWhen, hrs, jobsPanel, transitPanel, travelAction } from 
 import { BLDS, EAT_IN, MENUS, ROAD, buildScape, menuPrice, nearestSpot, scapeMesh, staffAt, walkable, type Scape, type Spot } from './scape';
 import { motorAction, motorPanel } from './motorPanels';
 import { casinoAction, casinoPanel, newCasinoState, type CasinoGame } from './casinoPanels';
+import { CasinoClient } from './casinoMode';
 import { seeded } from './casino';
 import { newState as newCarState, spawnSpot, step as stepCar, type CarState } from './townCar';
 import { PARK_ORIGIN, inParkZone } from './city';
@@ -190,6 +191,7 @@ export class WatchMode {
   private awayMeshes = new Map<string, GpuMesh>();
   /** The place you walk about in while away: a vehicle underway or a city plaza. */
   private scape: Scape | null = null;
+  casinoC!: CasinoClient;
   private scapeKey = '';
   private scapeMeshes = new Map<string, { solid: GpuMesh; glass: GpuMesh; glow: GpuMesh }>();
   private sPose: 'stand' | 'sit' | 'lie' = 'stand';
@@ -552,7 +554,7 @@ export class WatchMode {
       avatarMesh: (c, p, i) => this.avatarMesh(c, p, i),
       drawYou: (m, pose) => {
         const me = this.world.you.id;
-        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), m, { spec: 0.1 });
+        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), mat4Multiply(mat4Translation(PARK_ORIGIN.x, PARK_ORIGIN.y, 0), m), { spec: 0.1 });
       },
       get wallet() {
         return self.wallet;
@@ -579,7 +581,7 @@ export class WatchMode {
       avatarMesh: (c, p, i) => this.avatarMesh(c, p, i),
       drawYou: (m, pose) => {
         const me = this.world.you.id;
-        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), mat4Multiply(mat4Translation(PARK_ORIGIN.x, PARK_ORIGIN.y, 0), m), { spec: 0.1 });
+        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), m, { spec: 0.1 });
       },
       panel: (spec) => this.ui.showPanel(spec),
       closePanel: () => this.ui.hidePanel(),
@@ -593,6 +595,21 @@ export class WatchMode {
       },
       season: () => this.seasonNow(),
       others: () => (this.world.crowdPlace === 'town' ? this.world.crowd.filter((p) => p.rd === undefined && inParkZone(p.x, p.y, 3)).map((p) => ({ id: p.id, name: p.name, x: p.x - PARK_ORIGIN.x, y: p.y - PARK_ORIGIN.y, z: p.z, yaw: p.yaw, pose: p.pose === 'sit' ? ('sit' as const) : p.pose === 'lie' ? ('lie' as const) : ('stand' as const) })) : []),
+    });
+    this.casinoC = new CasinoClient({
+      game,
+      net: this.world,
+      wallet: this.wallet,
+      toast: (t, ms) => this.ui.toast(t, ms),
+      sit: (x, y, yaw) => {
+        this.walker.x = x;
+        this.walker.y = y;
+        this.walker.yaw = yaw;
+        this.sPose = 'sit';
+        this.sSpot = null;
+      },
+      stand: () => this.standUpScape(),
+      bot: (id, x, y, yaw) => game.renderer.draw(this.avatarMesh(avatarColor(id), 'sit', id), mat4Multiply(mat4Translation(x, y, this.scape?.floorZ ?? 0), mat4RotationZ(yaw)), { spec: 0.1 }),
     });
     this.arena = new ArenaClient({ game, world: this.world, avatarMesh: (c, p, i) => this.avatarMesh(c, p, i), hud: ui.arenaHud, setTags: (t) => ui.setTags(t) });
     this.world.onArenaJoined = (m) => {
@@ -1525,6 +1542,10 @@ export class WatchMode {
       if (e.code === 'Escape' || e.code === 'KeyE' || e.code === 'KeyB') this.closeModals();
       return;
     }
+    if (this.state === 'away' && this.bld === 'casino' && this.casinoC.active && this.casinoC.onKey(e.code)) {
+      e.preventDefault();
+      return;
+    }
     if (this.state === 'town' && this.park.active && !this.drv && !this.fishing && this.park.onKeyDown(e.code)) {
       e.preventDefault();
       return;
@@ -2177,6 +2198,10 @@ export class WatchMode {
       if (d === 'jobs') return this.jobsShow();
       if (d.startsWith('lot:')) return this.lotPanel(Number(d.slice(4)), sp);
       if (d.startsWith('shop:')) return this.setShop(d.slice(5));
+      if (d.startsWith('casino:seat:')) {
+        const [, , tid, k] = d.split(':');
+        return this.casinoC.trySit(tid, Number(k));
+      }
       if (d.startsWith('casino:')) return this.casinoShow(d.slice(7) as CasinoGame);
       if (d === 'bld' && this.bld) return this.showPlace(this.bld);
       if (d === 'leave' && this.bld) return this.leaveBld();
@@ -2190,6 +2215,10 @@ export class WatchMode {
   private scapeTick(dt: number, inp: { forward: number; strafe: number; turn: number; run?: boolean }, blocked: boolean): void {
     const sc = this.scape;
     if (!sc) return;
+    if (this.bld === 'casino' && this.casinoC.active) {
+      this.prompt = '';
+      return;
+    }
     if (this.sPose !== 'stand') {
       if (!blocked && (inp.forward || inp.strafe)) this.standUpScape();
       else if (this.sPose === 'sit' && inp.turn) this.walker.yaw += inp.turn * dt * 1.6;
@@ -2238,6 +2267,7 @@ export class WatchMode {
   }
   private leaveBld(): void {
     this.casinoSettle();
+    this.casinoC.leave();
     this.bld = null;
     this.ui.hidePanel();
     this.openTown(this.townReturn ?? undefined);
@@ -2354,7 +2384,9 @@ export class WatchMode {
     while (back > 0.6 && !sc.floors.some((f) => x - Math.cos(yaw) * back > f.x0 + 0.2 && x - Math.cos(yaw) * back < f.x1 - 0.2 && y - Math.sin(yaw) * back > f.y0 + 0.2 && y - Math.sin(yaw) * back < f.y1 - 0.2)) back -= 0.4;
     const lying = this.sPose === 'lie';
     const eye: [number, number, number] = [x - Math.cos(yaw) * back, y - Math.sin(yaw) * back, fz + (sc.kind === 'city' ? 3.2 : 2.3) + (lying ? -0.6 : 0)];
-    g.beginView(eye, [x + Math.cos(yaw) * 3, y + Math.sin(yaw) * 3, fz + 1.2], 66, 0.15);
+    const cam = this.bld === 'casino' ? this.casinoC.camera() : null;
+    if (cam) g.beginView([cam.eye[0], cam.eye[1], fz + cam.eye[2]], [cam.target[0], cam.target[1], fz + cam.target[2]], 62, 0.15);
+    else g.beginView(eye, [x + Math.cos(yaw) * 3, y + Math.sin(yaw) * 3, fz + 1.2], 66, 0.15);
     g.drawSky(eye);
     // the world outside
     if (sc.kind === 'city' && city) {
@@ -2392,6 +2424,9 @@ export class WatchMode {
     const bob = this.walker.moving ? Math.abs(Math.sin(this.walker.stride * 2.4)) * 0.05 : 0;
     const oz = this.sPose === 'lie' ? fz + 0.62 : this.sPose === 'sit' ? fz + 0.05 : fz + bob;
     r.draw(this.avatarMesh(avatarColor(this.world.you.id), this.sPose, this.world.you.id), mat4Multiply(mat4Translation(x, y, oz), mat4RotationZ(yaw)), { spec: 0.1 });
+    if (this.bld === 'casino') {
+      this.casinoC.render(fz, cam ? [cam.eye[0], cam.eye[1], cam.eye[2]] : [x, y, 1.7]);
+    }
     const tags: Array<{ x: number; y: number; text: string; near: number }> = [];
     if (boarding(t, this.clockNow())) {
       const mins = Math.max(1, Math.ceil((t.trip!.depart - this.clockNow()) / 60000));
@@ -3543,6 +3578,7 @@ export class WatchMode {
     this.tickTakeout();
     this.tickDeliveries(dt);
     this.tickTravel(dt);
+    this.casinoC.tick(this.state === 'away' && this.bld === 'casino');
     // Needs: awake you get hungry and tired; asleep in a bed you recover.
     if ((this.state === 'home' && this.pose === 'lie') || (this.state === 'away' && this.sPose === 'lie')) {
       this.wallet.tickSleep(dt, 1.2);

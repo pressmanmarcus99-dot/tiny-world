@@ -543,6 +543,9 @@ export class WorldClient {
       case 'pk':
         this.parkSnap = { ...m, at: performance.now() };
         break;
+      case 'cas':
+        this.onCasino(m);
+        break;
       case 'pkEv':
         this.parkEvents.push(m);
         if (this.parkEvents.length > 200) this.parkEvents.splice(0, 100);
@@ -761,6 +764,7 @@ export class WorldClient {
     this.crowd = [];
     this.parkSnap = null;
     this.parkEvents = [];
+    this.clearCasino();
     this.parked.clear();
     this.riding = null;
     this.dineTables = [];
@@ -901,6 +905,26 @@ export class WorldClient {
     this.send({ type: 'gift', to, shop, item, ...(sell ? { sell } : {}), ...(tok ? { tok } : {}), ...(note ? { note } : {}) });
   }
   /** A park action: team, leave, start, reset, act (throw, shoot, swing, steal). */
+  /** Casino table messages (see server/casino.ts). */
+  casinoSnap = new Map<string, Msg>();
+  casinoHole = new Map<string, unknown[]>();
+  casinoEvents: Msg[] = [];
+  private onCasino(m: Msg): void {
+    if (m.k === 't') this.casinoSnap.set(m.t as string, m);
+    else if (m.k === 'hole') this.casinoHole.set(m.t as string, m.cards as unknown[]);
+    else {
+      this.casinoEvents.push(m);
+      if (this.casinoEvents.length > 100) this.casinoEvents.splice(0, 50);
+    }
+  }
+  clearCasino(): void {
+    this.casinoSnap.clear();
+    this.casinoHole.clear();
+    this.casinoEvents.length = 0;
+  }
+  sendCasino(m: Record<string, unknown>): void {
+    this.send({ type: 'cas', ...m });
+  }
   sendPark(m: Record<string, unknown>): void {
     this.send({ type: 'pk', ...m });
   }

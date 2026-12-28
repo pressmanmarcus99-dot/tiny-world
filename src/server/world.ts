@@ -287,6 +287,9 @@ export class World {
       case 'pk':
         this.social.parkMsg(id, m);
         break;
+      case 'cas':
+        this.social.casinoMsg(id, m);
+        break;
       case 'sendCash':
         this.social.sendCash(id, m);
         break;
