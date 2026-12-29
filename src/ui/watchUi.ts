@@ -260,6 +260,12 @@ export class WatchUi {
     e.id = 'w-venue';
     return e;
   })();
+  /** The country drive screen: speed, place names, map. Built by watch/countryMode.ts. */
+  readonly countryHud = (() => {
+    const e = el('div', 'hidden');
+    e.id = 'w-country';
+    return e;
+  })();
   readonly placeHud = (() => {
     const e = el('div', 'hidden');
     e.id = 'w-place';
@@ -366,7 +372,7 @@ export class WatchUi {
     this.editor.id = 'w-editor';
     this.side.id = 'w-side';
     this.editor.append(this.canvas, this.side);
-    this.root.append(this.menu, this.hud, this.prompt, this.toastEl, this.raceBox, this.help, this.betBox, this.foodBox, this.panelBox, this.arenaHud, this.venueHud, this.jobHud, this.placeHud, this.wheelBox, this.vendorBox, this.phoneBox, this.tv, this.editor);
+    this.root.append(this.menu, this.hud, this.prompt, this.toastEl, this.raceBox, this.help, this.betBox, this.foodBox, this.panelBox, this.arenaHud, this.countryHud, this.venueHud, this.jobHud, this.placeHud, this.wheelBox, this.vendorBox, this.phoneBox, this.tv, this.editor);
     this.bindEditor();
     this.hud.classList.add('hidden');
     this.raceBox.classList.add('hidden');
@@ -432,7 +438,7 @@ export class WatchUi {
 
   hideAll(): void {
     this.root.classList.add('hidden');
-    for (const e of [this.menu, this.betBox, this.foodBox, this.panelBox, this.arenaHud, this.venueHud, this.jobHud, this.placeHud, this.wheelBox, this.vendorBox, this.phoneBox, this.tv, this.editor]) e.classList.add('hidden');
+    for (const e of [this.menu, this.betBox, this.foodBox, this.panelBox, this.arenaHud, this.countryHud, this.venueHud, this.jobHud, this.placeHud, this.wheelBox, this.vendorBox, this.phoneBox, this.tv, this.editor]) e.classList.add('hidden');
   }
 
   /** The emote wheel: your chosen emotes around a ring. Click one (or press its number) to do it. */

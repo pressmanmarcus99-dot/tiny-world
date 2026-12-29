@@ -162,6 +162,9 @@ const MAX_GROUP_MSGS = 120;
 const MAX_GROUPS_EACH = 12;
 export const MIN_NIGHT = 10;
 export const MAX_NIGHT = 5000;
+/** The place name for the open country (src/world). Positions there are in metres across a 120 x 80 km map, and you only hear about drivers within INTEREST of you. */
+export const COUNTRY = 'country';
+const INTEREST = 9000;
 const validPrice = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= MIN_NIGHT && n <= MAX_NIGHT;
 const HOME_KINDS = new Set<string>(FURNITURE.map((f) => f.kind));
 
@@ -417,7 +420,7 @@ export class Social {
     if (!c || !c.place) return;
     const n = (k: string) => (typeof m[k] === 'number' && Number.isFinite(m[k] as number) ? Math.round((m[k] as number) * 100) / 100 : null);
     const x = n('x'), y = n('y'), z = n('z'), yaw = n('yaw');
-    if (x === null || y === null || z === null || yaw === null || Math.abs(x) > 5000 || Math.abs(y) > 5000) return;
+    if (x === null || y === null || z === null || yaw === null || (c.place === COUNTRY ? x < 0 || y < 0 || x > 130000 || y > 90000 : Math.abs(x) > 5000 || Math.abs(y) > 5000)) return;
     c.pos = { x, y, z, yaw, pose: m.pose === 'sit' || m.pose === 'lie' ? m.pose : 'stand', em: typeof m.em === 'number' && m.em >= 0 && m.em <= 20 ? Math.floor(m.em) : 0, ...(decodeLook(m.lk) ? { lk: m.lk as string } : {}), ...(typeof m.cv === 'string' && /^[a-z]{2,12}:\d{1,9}(:[a-z0-9.]{1,60})?$/.test(m.cv) ? { cv: m.cv } : {}), ...(typeof m.ci === 'string' && /^[\w-]{1,24}$/.test(m.ci) && typeof m.cv === 'string' ? { ci: m.ci, op: m.op === 1 ? 1 : 0 } : {}), ...(typeof m.mu === 'number' && m.mu >= 1 && m.mu <= 12 ? { mu: Math.floor(m.mu) } : {}) };
     // Riverside Park is part of the open town: you are in it while you stand inside its fence (on foot)
     const inside = c.place === 'town' && !c.pos.cv && inParkZone(x, y);
@@ -541,7 +544,7 @@ export class Social {
     for (const c of this.conns.values()) if (c.place && c.pos) (places.get(c.place) ?? places.set(c.place, []).get(c.place)!).push(c);
     for (const [place, list] of places) {
       for (const c of this.members(place)) {
-        const people = list.filter((o) => o.id !== c.id).map((o) => ({ id: o.id, name: o.name, ...o.pos!, ...(this.rides.has(o.id) ? { rd: this.rides.get(o.id)!.owner, rc: this.rides.get(o.id)!.car } : {}) }));
+        const people = list.filter((o) => o.id !== c.id && (place !== COUNTRY || !c.pos || Math.hypot(o.pos!.x - c.pos.x, o.pos!.y - c.pos.y) < INTEREST)).map((o) => ({ id: o.id, name: o.name, ...o.pos!, ...(this.rides.has(o.id) ? { rd: this.rides.get(o.id)!.owner, rc: this.rides.get(o.id)!.car } : {}) }));
         this.send(c.id, { type: 'crowd', place, people });
       }
     }

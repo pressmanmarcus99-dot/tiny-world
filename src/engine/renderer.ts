@@ -5,6 +5,8 @@ import type { MeshData } from './mesh';
 export interface GpuMesh {
   readonly vao: WebGLVertexArrayObject;
   readonly count: number;
+  /** Kept so streamed meshes (the country's chunks) can be freed. */
+  readonly buffers?: readonly [WebGLBuffer, WebGLBuffer];
 }
 
 export interface DrawOptions {
@@ -175,7 +177,14 @@ export class Renderer {
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, data.indices, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    return { vao, count: data.indices.length };
+    return { vao, count: data.indices.length, buffers: [vb, ib] };
+  }
+
+  /** Free a mesh's GPU memory. Only for meshes that come and go (streamed chunks). */
+  deleteMesh(m: GpuMesh): void {
+    const gl = this.gl;
+    gl.deleteVertexArray(m.vao);
+    if (m.buffers) for (const b of m.buffers) gl.deleteBuffer(b);
   }
 
   /** Match the drawing buffer to the canvas' CSS size. Returns true when it changed. */

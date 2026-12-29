@@ -893,7 +893,7 @@ export class Game {
   }
 
   /** Just the sky and mountains (the town has its own ground). */
-  drawSky(eye: [number, number, number]): void {
+  drawSky(eye: [number, number, number], mountains = true): void {
     const r = this.renderer;
     const d = this.daylight;
     if (d) {
@@ -914,11 +914,11 @@ export class Game {
       const warm: [number, number, number] = [1, 0.75 + 0.25 * d.day, 0.55 + 0.45 * d.day];
       disc(this.sky.sun, d.sun, warm);
       disc(this.sky.moon, d.moon, [1, 1, 1]);
-      r.draw(this.sky.mountains, mat4Translation(eye[0], eye[1], 0), { background: true, tint: d.tint });
+      if (mountains) r.draw(this.sky.mountains, mat4Translation(eye[0], eye[1], 0), { background: true, tint: d.tint });
       return;
     }
     r.draw(this.sky.sky, mat4Translation(eye[0], eye[1], eye[2]), { background: true });
-    r.draw(this.sky.mountains, mat4Translation(eye[0], eye[1], 0), { background: true });
+    if (mountains) r.draw(this.sky.mountains, mat4Translation(eye[0], eye[1], 0), { background: true });
   }
 
   /** Sky, the current circuit and every car of the current race. */

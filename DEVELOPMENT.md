@@ -609,3 +609,9 @@ Honest limits: delivery, transit, and the other driving shifts themselves still 
 - Chips on a table are your buy-in. `data.tableChips` mirrors them so a dropped connection gives them back as cash on the next load (last known stack, not live).
 - Honest limits: money is client side, so a tampered client could cheat; deal and payouts are server side.
 - Tests: `tests/holdem.test.ts`, `tests/casinoServer.test.ts`, `tests/casinoClient.test.ts`; two-browser check `scripts/e2e-casino.mjs`.
+
+## v0.54.0 - the country, stage 1: the map
+Scrapping the 144 cities for one continuous country. This stage is the generator and its rule tests only (src/world, WORLD.md). geo.ts and the old travel flow are untouched until stages 2-4. Next: terrain streaming and driving.
+
+## v0.55.0 - the country, stage 2: seeing and driving it
+Streamed 3D country (terrain, water, roads, bridges, trees, stand-in towns) and driving across it, multiplayer. New: src/world/{chunks,index,drive,town,mapDraw}.ts, src/watch/countryMode.ts, tests/country.test.ts, scripts/e2e-country.mjs (two browsers, 16 checks), renderer.deleteMesh, drawSky(eye, mountains). The world generator no longer depends on the JS engine's Array.sort (same country as before). Server: 'country' place with 130 x 90 km positions and a 9 km interest radius. Next: stage 3 (real towns and cities).

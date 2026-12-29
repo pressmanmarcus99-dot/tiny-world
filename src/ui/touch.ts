@@ -24,6 +24,7 @@ const MAIN: Btn[] = [
   { code: 'KeyQ', label: 'Q' },
 ];
 const MORE: Btn[] = [
+  { code: 'KeyJ', label: 'Punch' },
   { code: 'KeyC', label: 'C' },
   { code: 'KeyV', label: 'V' },
   { code: 'KeyR', label: 'R' },

@@ -43,7 +43,8 @@ import { ringLock, DIVISION_NAME, MIN_RATING, buyoutCost, divisionOf, offers as 
 import { CameraRig, SHOT_NAMES, TvDirector, shotView, type DirectorMode, type ShotKind } from './tvcam';
 import { lerpSnapshot } from '../physics/vehicle';
 import { MIN_STAKE } from './odds';
-import { lotFits, outYawOf } from './city';
+import { axesOf } from '../world/town';
+import { lotFits, outYawOf, TOWN_BOUNDS } from './city';
 import { PlaceClient } from './placeMode';
 import { ParkClient } from './parkMode';
 import { dateAt, type Season } from './calendar';
@@ -79,6 +80,7 @@ import { describeNeeds } from './needs';
 import { VenueClient } from './venueMode';
 import { SPORTS, type SportId } from '../sports/league';
 import { ArenaClient } from './arenaMode';
+import { CountryClient } from './countryMode';
 import { EMOTES } from '../arena/game/cosmetics';
 import { PICKABLE, TIERS, tierById } from '../arena/room';
 import { WEAPONS } from '../arena/weapons/definitions';
@@ -91,8 +93,9 @@ import { jobVariants } from '../jobs/sim';
 import { QUALS, qualError, shiftLine } from '../jobs/schedule';
 import { JOB_INFO, jobInfo, LEVEL_PAY, LEVEL_TITLES, LEVEL_XP } from '../jobs/catalog';
 import { STOCKS, stockHistory, stockPrice, tickAt } from './stocks';
+import { MusicSystem } from './music';
 
-export type WatchState = 'off' | 'menu' | 'live' | 'home' | 'town' | 'arena' | 'venue' | 'job' | 'place' | 'park' | 'away';
+export type WatchState = 'off' | 'menu' | 'live' | 'home' | 'town' | 'arena' | 'country' | 'venue' | 'job' | 'place' | 'park' | 'away';
 
 const fmt = (n: number) => `$${Math.floor(n).toLocaleString('en-US')}`;
 const EYE = 1.6;
@@ -117,6 +120,7 @@ export class WatchMode {
   private shownFor = '';
   readonly walker = new Walker();
   readonly townMap = new TownMap();
+  private readonly music: MusicSystem;
   /** The clothing store: the look you are trying on (null when not shopping) and the page you are on. */
   private fit: Look | null = null;
   private fitTab: Slot | 'skin' = 'shoes';
@@ -201,6 +205,9 @@ export class WatchMode {
   private pendingAddressToast = false;
   private pushTimer = 0;
   private arena!: ArenaClient;
+  country!: CountryClient;
+  /** Where in town you left for the highway, so you come back to the same spot. */
+  private countryFrom: { x: number; y: number; yaw: number } | null = null;
   private venue!: VenueClient;
   private privacy: { homes: Array<{ pid: number; privacy: string; invited: Array<{ phone: string; name: string }> }>; friends: Array<{ phone: string; name: string }> } = { homes: [], friends: [] };
   private jobs!: JobClient;
@@ -256,6 +263,8 @@ export class WatchMode {
     this.world = game.world;
     this.wallet = new Wallet();
     this.ui = new WatchUi();
+    this.music = new MusicSystem(this.wallet, this.world);
+    this.world.onMusic = (m) => this.music.receive(m);
     const ui = this.ui;
     ui.wallet = this.wallet;
     ui.phone.setClock(() => this.clockNow());
@@ -550,7 +559,7 @@ export class WatchMode {
       avatarMesh: (c, p, i) => this.avatarMesh(c, p, i),
       drawYou: (m, pose) => {
         const me = this.world.you.id;
-        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), m, { spec: 0.1 });
+        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), mat4Multiply(mat4Translation(PARK_ORIGIN.x, PARK_ORIGIN.y, 0), m), { spec: 0.1 });
       },
       get wallet() {
         return self.wallet;
@@ -577,7 +586,7 @@ export class WatchMode {
       avatarMesh: (c, p, i) => this.avatarMesh(c, p, i),
       drawYou: (m, pose) => {
         const me = this.world.you.id;
-        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), mat4Multiply(mat4Translation(PARK_ORIGIN.x, PARK_ORIGIN.y, 0), m), { spec: 0.1 });
+        game.renderer.draw(this.avatarMesh(avatarColor(me), pose, me), m, { spec: 0.1 });
       },
       panel: (spec) => this.ui.showPanel(spec),
       closePanel: () => this.ui.hidePanel(),
@@ -608,6 +617,21 @@ export class WatchMode {
       bot: (id, x, y, yaw) => game.renderer.draw(this.avatarMesh(avatarColor(id), 'sit', id), mat4Multiply(mat4Translation(x, y, this.scape?.floorZ ?? 0), mat4RotationZ(yaw)), { spec: 0.1 }),
     });
     this.arena = new ArenaClient({ game, world: this.world, avatarMesh: (c, p, i) => this.avatarMesh(c, p, i), hud: ui.arenaHud, setTags: (t) => ui.setTags(t) });
+    this.country = new CountryClient({
+      game,
+      world: this.world,
+      hud: ui.countryHud,
+      carMesh: (c) => this.carMeshFor(c),
+      carCode: (c) => `${c.model}:${c.color}${encodeMods(c.mods) ? ':' + encodeMods(c.mods) : ''}`,
+      otherCarMesh: (cv) => this.otherCarMesh(cv),
+      setTags: (t) => ui.setTags(t),
+      toast: (m, ms) => ui.toast(m, ms),
+      setPrompt: (t) => ui.setPrompt(t),
+      money: () => this.wallet.money,
+      charge: (a) => { if (a > 0) this.wallet.add(-a); },
+      save: () => this.wallet.save(),
+      onLeave: (why) => this.leaveCountry(why),
+    });
     this.world.onArenaJoined = (m) => {
       const t = tierById(m.tier);
       if (t && t.entry > 0) this.wallet.add(-t.entry);
@@ -1477,6 +1501,7 @@ export class WatchMode {
     if (!this.active || this.adPlayer.active) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+    if (this.music.handleKey(e)) return;
     if (this.state === 'menu') {
       if (e.code === 'Escape') this.openTown();
       return;
@@ -1508,6 +1533,11 @@ export class WatchMode {
         if (this.venue.play) this.venue.stopPlay();
         else this.leaveVenue();
       } else if (!e.repeat) this.venue.onKey(e.code);
+      e.preventDefault();
+      return;
+    }
+    if (this.state === 'country') {
+      if (!e.repeat) this.country.onKey(e.code);
       e.preventDefault();
       return;
     }
@@ -1563,6 +1593,11 @@ export class WatchMode {
       case 'KeyE':
         this.interact();
         break;
+      case 'KeyH': {
+        const edge = this.state === 'town' ? this.townEdge() : null;
+        if (edge && !e.repeat) this.enterCountry(edge);
+        break;
+      }
       case 'KeyL':
         if (this.state === 'town' && !this.drv) this.logbookPanel();
         break;
@@ -2600,6 +2635,76 @@ export class WatchMode {
     this.drv = { s: newCarState(c.park.x, c.park.y, c.park.yaw), car: c, dist: 0 };
     this.ui.toast(`You get into the ${m.name}. W/S gas and brake, A/D steer, Space handbrake, E to get out.`, 3500);
   }
+  /** Which edge of Harborview you are at the end of the road on (the way out to the highway), if any. */
+  private townEdge(): 'e' | 'w' | 'n' | 's' | null {
+    const d = this.drv;
+    if (!d || carModelOf(d.car.model)?.body === 'boat') return null;
+    const B = TOWN_BOUNDS, m = 22;
+    if (d.s.x > B.x1 - m) return 'e';
+    if (d.s.x < B.x0 + m) return 'w';
+    if (d.s.y > B.y1 - m) return 'n';
+    if (d.s.y < B.y0 + m) return 's';
+    return null;
+  }
+  /** Take the car out of town onto the highway that leaves on that side of Harborview. */
+  enterCountry(side: 'e' | 'w' | 'n' | 's' = 'e'): void {
+    const d = this.drv;
+    if (!d) return;
+    const h = this.country.home();
+    const want = { e: [1, 0], w: [-1, 0], n: [0, 1], s: [0, -1] }[side];
+    // the road that leaves Harborview on that side: start 150 m along it, facing away from town
+    let best: { x: number; y: number; yaw: number; k: number } | null = null;
+    for (const r of this.country.world.roads) {
+      for (const fwd of [true, false]) {
+        const n = r.pts.length, e = fwd ? 0 : n - 1, step = fwd ? 1 : -1;
+        const [ex, ey] = r.pts[e];
+        if (Math.abs(ex - h.x) > h.r + 60 || Math.abs(ey - h.y) > h.r + 60 || n < 12) continue;
+        const [px, py] = r.pts[e + step * 8], [qx, qy] = r.pts[e + step * 9];
+        const dx = ex - h.x, dy = ey - h.y, l = Math.hypot(dx, dy) || 1;
+        const k = (dx * want[0] + dy * want[1]) / l + (r.kind === 'highway' ? 0.05 : 0);
+        if (!best || k > best.k) best = { x: px, y: py, yaw: Math.atan2(qy - py, qx - px), k };
+      }
+    }
+    const bx = best?.x ?? h.x + want[0] * (h.r + 50), by = best?.y ?? h.y + want[1] * (h.r + 50), yaw = best?.yaw ?? Math.atan2(want[1], want[0]);
+    this.countryFrom = { x: d.s.x, y: d.s.y, yaw: d.s.yaw };
+    this.closeModals();
+    this.ui.hideAll();
+    this.state = 'country';
+    this.keys.clear();
+    this.world.setSubs(new Set());
+    this.ui.setPrompt('');
+    this.ui.showHud('HIGHWAY', 'W/S gas and brake · A/D steer · Space handbrake · C camera · M map · Esc twice: tow truck home');
+    this.country.enter(d.car, bx, by, yaw);
+    this.ui.root.classList.remove('hidden');
+  }
+  private leaveCountry(why: 'town' | 'tow'): void {
+    const car = this.country.car;
+    this.country.leave();
+    const f = this.countryFrom ?? { x: this.townReturn.x, y: this.townReturn.y, yaw: this.townReturn.yaw };
+    if (car) {
+      const at = { x: f.x, y: f.y, yaw: f.yaw + Math.PI };
+      this.drv = { s: newCarState(at.x, at.y, at.yaw), car, dist: 0 };
+      car.park = at;
+      this.wallet.data.driving = car.id;
+    }
+    this.ui.toast(why === 'tow' ? 'The tow truck drops you and the car back in Harborview.' : 'Welcome back to Harborview.', 3000);
+    this.openTown(f.yaw === undefined ? undefined : { x: f.x, y: f.y, yaw: f.yaw + Math.PI });
+  }
+  /** (Tests) The main streets of a settlement. */
+  axes(w: import('../world/world').World, s: import('../world/world').Settlement): ReturnType<typeof axesOf> {
+    return axesOf(w, s);
+  }
+  /** For tests and screenshots: put the first car you own on the highway out of Harborview. */
+  debugCountry(side: 'e' | 'w' | 'n' | 's' = 'e'): boolean {
+    const c = this.wallet.cars[0];
+    if (!c) return false;
+    if (!c.park) c.park = { x: 0, y: 0, yaw: 0 };
+    if (c.fuel <= 0) c.fuel = 30;
+    this.enterCar(c);
+    if (!this.drv) return false;
+    this.enterCountry(side);
+    return this.state === 'country';
+  }
   private exitCar(): void {
     const d = this.drv;
     if (!d) return;
@@ -2658,7 +2763,7 @@ export class WatchMode {
     this.walker.moving = false;
     const m = carModelOf(d.car.model);
     const left2 = Math.round(d.car.fuel);
-    this.drvPrompt = `🚗 ${Math.round(Math.abs(d.s.v) * 3.6)} km/h  ·  ${m?.electric ? 'charge' : 'fuel'} ${left2}/${m?.tank}${d.car.fuel <= 0 ? ' (EMPTY: push on to a garage)' : ''}  ·  condition ${Math.round(d.car.cond)}%  ·  E · get out`;
+    this.drvPrompt = `🚗 ${Math.round(Math.abs(d.s.v) * 3.6)} km/h  ·  ${m?.electric ? 'charge' : 'fuel'} ${left2}/${m?.tank}${d.car.fuel <= 0 ? ' (EMPTY: push on to a garage)' : ''}  ·  condition ${Math.round(d.car.cond)}%  ·  E · get out${this.townEdge() ? '  ·  H · take the highway' : ''}`;
     if (d.dist > 200) {
       d.dist = 0;
       this.wallet.save();
@@ -3611,6 +3716,10 @@ export class WatchMode {
       this.venue.update(dt, this.keys);
       return;
     }
+    if (this.state === 'country') {
+      this.country.update(dt, this.keys);
+      return;
+    }
     if (this.state === 'arena') {
       this.arena.update(dt, this.keys);
       if (this.arenaLeft > 0) {
@@ -3747,7 +3856,7 @@ export class WatchMode {
   render(dt: number): void {
     this.townMap.setVisible(this.state === 'town');
     const g = this.game;
-    if (this.state === 'town' || this.state === 'park' || this.state === 'away') this.applyDaylight(this.state === 'away' ? (this.scape?.kind === 'shop' ? 0.55 : this.scape?.kind === 'city' ? 0 : 0.32) : 0);
+    if (this.state === 'town' || this.state === 'park' || this.state === 'away' || this.state === 'country') this.applyDaylight(this.state === 'away' ? (this.scape?.kind === 'shop' ? 0.55 : this.scape?.kind === 'city' ? 0 : 0.32) : 0);
     else if (g.daylight) {
       g.daylight = null;
       if (!this.savedEnv) this.resetEnv();
@@ -3758,6 +3867,7 @@ export class WatchMode {
     if (this.state === 'job') this.jobs.render(dt);
     else if (this.state === 'venue') this.venue.render(dt);
     else if (this.state === 'arena') this.arena.render();
+    else if (this.state === 'country') this.country.render();
     else if (this.state === 'place') this.place.render();
     else if (this.state === 'park') this.park.render();
     else if (this.state === 'town') this.renderTown();
@@ -4288,6 +4398,7 @@ export class WatchMode {
       place: this.world.place,
       tvShare: this.world.tvShare,
       prompt: this.prompt,
+      country: this.state === 'country' && this.country.cc ? { x: this.country.cc.s.x, y: this.country.cc.s.y, z: this.country.cc.z, v: this.country.cc.s.v, surface: this.country.cc.surface, chunks: this.country.stats } : null,
       arena: this.state === 'arena' ? { tier: this.arenaTier, phase: this.arena.buf.latest?.phase ?? null, fighters: this.arena.buf.latest?.fighters.length ?? 0, hp: this.arena.me(this.arena.buf.latest)?.hp ?? null, result: this.arena.result } : null,
       wheel: this.ui.wheelOpen,
       hunger: this.wallet.data.hunger,
