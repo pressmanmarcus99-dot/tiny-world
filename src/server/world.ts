@@ -37,7 +37,6 @@ export class World {
   private bcClock = 0;
   private bcHold = 0;
   private clock = 0;
-  private musicSessions = new Map<number, { id: string; title: string; instrument: string; name: string }>();
   readonly social: Social;
   readonly arena: ArenaHub;
 
@@ -101,8 +100,6 @@ export class World {
 
   disconnect(id: number): void {
     this.arena.leave(id);
-    this.musicSessions.delete(id);
-    this.everyone({ type: 'music', action: 'jamLeave', from: id });
     this.social.disconnect(id);
     this.players.delete(id);
     const live = this.channels.get(`live:${id}`);
@@ -155,27 +152,6 @@ export class World {
       case 'pos':
         this.social.setPos(id, m);
         break;
-      case 'music': {
-        const action = String(m.action ?? '');
-        if (action === 'list') {
-          this.send(id, { type: 'music', action: 'list', sessions: [...this.musicSessions.values()].map(s => ({ id: s.id, name: s.name, instrument: s.instrument, title: s.title })) });
-        } else if (action === 'jam' && typeof m.jamId === 'string') {
-          const session = { id: m.jamId.slice(0, 48), title: String(m.title ?? 'Open jam').slice(0, 60), instrument: String(m.instrument ?? 'none').slice(0, 20), name: p.name };
-          this.musicSessions.set(id, session);
-          this.everyone({ type: 'music', action: 'jamUpdate', from: id, session });
-        } else if (action === 'join' && typeof m.jamId === 'string') {
-          const host = [...this.musicSessions.entries()].find(([, s]) => s.id === m.jamId);
-          if (host) this.send(id, { type: 'music', action: 'joined', jamId: host[1].id, title: host[1].title });
-        } else if (action === 'leave') {
-          this.musicSessions.delete(id);
-          this.everyone({ type: 'music', action: 'jamLeave', from: id });
-        } else if (action === 'note' && Number.isInteger(m.note) && Number(m.note) >= 0 && Number(m.note) <= 8 && ['Drums','Guitar','Trumpet','Trombone','Flute'].includes(String(m.instrument))) {
-          this.everyone({ type: 'music', action: 'note', from: id, jamId: String(m.jamId ?? ''), instrument: m.instrument, note: Number(m.note), octave: m.octave === 2 ? 2 : 1, player: p.name });
-        } else if (action === 'scoreStart') {
-          this.everyone({ type: 'music', action: 'scoreStart', from: id, jamId: String(m.jamId ?? ''), title: String(m.title ?? '').slice(0, 60), instrument: String(m.instrument ?? '').slice(0, 20) });
-        }
-        break;
-      }
       case 'carsPub':
         this.social.setCars(id, m.cars);
         break;

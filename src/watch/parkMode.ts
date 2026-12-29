@@ -32,7 +32,7 @@ import {
   BALL_KINDS, BATTER_BOX, BENCHES, DIA, DIVE, FILL_OK, HOOPS, KIOSKS, MOUND, SPORTS, SPORT_NAME, TEAM_COLOR, TEAM_NAME, THREE, fbLegal, surfaceAt, newBall, parkBlocked, stepBall,
   type Ball, type BallKind, type Sport, type Team,
 } from './parkGames';
-import { shoeJump, shoeSpeedOn } from './wardrobe';
+import { shoeSpeedOn } from './wardrobe';
 import type { Season } from './calendar';
 import { ballMesh, batMesh, buildPark, discMesh, ringMesh, scoreboardMesh } from './parkScene';
 
@@ -215,7 +215,6 @@ export class ParkClient {
     if (code === 'KeyX') return this.fbGame() ? (this.dive(), true) : false;
     if (code === 'KeyZ') return this.fbGame() ? (this.football('swat'), true) : false;
     if (code === 'KeyK') return this.fbGame() ? (this.football('fg'), true) : false;
-    if (code === 'KeyJ') return this.fbGame() ? (this.football('punt'), true) : (this.jump(), true);
     if (code === 'KeyQ') {
       const h = this.holding();
       if (!h) return false;
@@ -274,17 +273,6 @@ export class ParkClient {
     this.fireCool = 0.2;
     this.myDive = { t: 0 };
     this.ctx.net.sendPark({ a: 'act', mode: 'dive' });
-  }
-  /** J: jump. Basketball shoes (from the sports store) jump higher. Jump, then release a shot in the air for a jump shot; jump beside a shooter to block. */
-  jumpBoost = (): number => 1;
-  private jump(): void {
-    if (this.seatAt || this.myDive || this.jumps.has(this.me) || this.fireCool > 0) return;
-    this.fireCool = 0.15;
-    const g = this.ctx.gear?.();
-    const boost = Math.max(1, Math.min(1.6, g ? shoeJump(g.shoes) : this.jumpBoost()));
-    this.jumps.set(this.me, { t: 0, peak: 0.6 * boost });
-    this.ctx.net.sendPark({ a: 'act', mode: 'jump', boost });
-    this.tone(260, 0.1, 'triangle', 0.06, 420);
   }
   private jumpZ(id: number): number {
     const j = this.jumps.get(id);

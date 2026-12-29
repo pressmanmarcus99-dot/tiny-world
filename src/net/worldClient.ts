@@ -351,7 +351,6 @@ export class WorldClient {
   onCashOk: (to: string, amt: number, tok: string) => void = () => {};
   onCashErr: (error: string, tok: string) => void = () => {};
   onMessage: (m: Msg) => void = () => {};
-  onMusic: (m: Msg) => void = () => {};
 
   constructor(private readonly trackOf: (id: string) => Track) {}
 
@@ -741,9 +740,6 @@ export class WorldClient {
       }
       case 'betErr':
         this.onBetErr(this.pendingStakes.shift() ?? 0, String(m.error));
-        break;
-      case 'music':
-        this.onMusic(m);
         break;
       case 'settled': {
         const v = this.channels.get(m.ch);
