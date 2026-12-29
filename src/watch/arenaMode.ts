@@ -109,9 +109,6 @@ export class ArenaClient {
   /** A key went down (not a repeat). */
   onKey(code: string): void {
     switch (code) {
-      case 'KeyJ':
-        this.flags.light = true;
-        break;
       case 'KeyE':
         this.flags.heavy = true;
         break;

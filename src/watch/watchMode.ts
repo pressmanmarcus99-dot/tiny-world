@@ -91,7 +91,6 @@ import { jobVariants } from '../jobs/sim';
 import { QUALS, qualError, shiftLine } from '../jobs/schedule';
 import { JOB_INFO, jobInfo, LEVEL_PAY, LEVEL_TITLES, LEVEL_XP } from '../jobs/catalog';
 import { STOCKS, stockHistory, stockPrice, tickAt } from './stocks';
-import { MusicSystem } from './music';
 
 export type WatchState = 'off' | 'menu' | 'live' | 'home' | 'town' | 'arena' | 'venue' | 'job' | 'place' | 'park' | 'away';
 
@@ -118,7 +117,6 @@ export class WatchMode {
   private shownFor = '';
   readonly walker = new Walker();
   readonly townMap = new TownMap();
-  private readonly music: MusicSystem;
   /** The clothing store: the look you are trying on (null when not shopping) and the page you are on. */
   private fit: Look | null = null;
   private fitTab: Slot | 'skin' = 'shoes';
@@ -258,8 +256,6 @@ export class WatchMode {
     this.world = game.world;
     this.wallet = new Wallet();
     this.ui = new WatchUi();
-    this.music = new MusicSystem(this.wallet, this.world);
-    this.world.onMusic = (m) => this.music.receive(m);
     const ui = this.ui;
     ui.wallet = this.wallet;
     ui.phone.setClock(() => this.clockNow());
@@ -1481,7 +1477,6 @@ export class WatchMode {
     if (!this.active || this.adPlayer.active) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
-    if (this.music.handleKey(e)) return;
     if (this.state === 'menu') {
       if (e.code === 'Escape') this.openTown();
       return;
