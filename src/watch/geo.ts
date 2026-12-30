@@ -36,6 +36,7 @@ export interface City {
   acts: Activity[];
 }
 export const HOME_CITY = 'harborview';
+import { getWorld, type Settlement } from '../world/world';
 export const CONTINENTS: ReadonlyArray<Continent> = [
   { id: 'aurelia', name: 'Aurelia' },
   { id: 'boreas', name: 'Boreas' },
@@ -175,8 +176,45 @@ const WORLD = generate();
 export const CITIES: ReadonlyArray<City> = WORLD.cities;
 export const COUNTRIES: ReadonlyArray<Country> = WORLD.countries;
 const CITY_MAP = new Map(CITIES.map((c) => [c.id, c]));
-export const cityOf = (id: string): City | undefined => CITY_MAP.get(id);
-export const countryOf = (c: City): Country => COUNTRIES.find((x) => x.id === c.country) as Country;
+
+// ------------------------------------------------------------------ the country's settlements as cities
+// The towns, suburbs and cities of the one continuous country (src/world) are `City` objects too, so every shop, job, hotel and realty panel
+// works in them. They are not in CITIES (that list is the old abstract map, which stage 4 retires); cityOf finds them by id.
+export const MAINLAND = 'aurelia';
+const LOOK_OF: Record<string, City['look']> = { arctic: 'snow', forest: 'plain', plains: 'plain', coast: 'harbor', mountain: 'mountain', dry: 'desert' };
+/** Economy tier of a settlement: towns 1, suburbs 2, cities 3, plus one for a state's capital. Harborview is the baseline (tier 2). */
+export function tierOfSettlement(kind: Settlement['kind'], capital: boolean): number {
+  return Math.min(5, (kind === 'town' ? 1 : kind === 'suburb' ? 2 : 3) + (capital && kind !== 'town' ? 1 : 0));
+}
+const slug = (n: string): string => n.toLowerCase().replace(/[^a-z0-9]+/g, '');
+let EXTRA: { cities: Map<string, City>; bySettlement: Map<number, string>; states: Country[] } | null = null;
+function countryData(): NonNullable<typeof EXTRA> {
+  if (EXTRA) return EXTRA;
+  const w = getWorld();
+  const cities = new Map<string, City>(), bySettlement = new Map<number, string>();
+  const states: Country[] = w.states.map((st) => ({ id: `state${st.id}`, name: st.name, continent: MAINLAND }));
+  for (const st of w.settlements) {
+    if (st.name === 'Harborview') {
+      bySettlement.set(st.id, HOME_CITY);
+      continue;
+    }
+    const state = w.states[st.state];
+    const tier = tierOfSettlement(st.kind, state?.capital === st.id);
+    const look: City['look'] = st.coastal ? 'harbor' : LOOK_OF[state?.biome ?? 'plains'];
+    const r = rng(st.seed);
+    const pool = [...THINGS[look]];
+    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    const acts: Activity[] = pool.slice(0, 3 + Math.floor(tier / 2)).map((p, i) => ({ id: `a${i}`, name: p[0], price: Math.round(p[1] * 10) / 10, mood: Math.round(p[2] * (1 + 0.13 * tier)), fill: p[3], energy: p[4] }));
+    const id = `w${st.id}${slug(st.name)}`;
+    cities.set(id, { id, name: st.name, country: `state${st.state}`, x: Math.round(st.x / 100) / 10, y: Math.round(st.y / 100) / 10, coastal: !!st.dock || st.coastal, airport: !!st.airport, tier, cost: TIERS[tier].cost, look, blurb: `${BLURB[look][Math.floor(r() * 2)]} A ${st.kind} in ${state?.name ?? 'the country'}.`, acts });
+    bySettlement.set(st.id, id);
+  }
+  return (EXTRA = { cities, bySettlement, states });
+}
+export const cityOf = (id: string): City | undefined => CITY_MAP.get(id) ?? (id.startsWith('w') ? countryData().cities.get(id) : undefined);
+/** The city record for a settlement of the country (Harborview's is the home city). */
+export const cityOfSettlement = (s: Settlement): City => cityOf(countryData().bySettlement.get(s.id) ?? HOME_CITY) as City;
+export const countryOf = (c: City): Country => (COUNTRIES.find((x) => x.id === c.country) ?? countryData().states.find((x) => x.id === c.country)) as Country;
 export const continentOf = (c: City): string => countryOf(c).continent;
 export const km = (a: City, b: City): number => Math.hypot(a.x - b.x, a.y - b.y);
 

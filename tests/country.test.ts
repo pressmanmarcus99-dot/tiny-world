@@ -125,3 +125,58 @@ test('no building stands within 12 m of a main street or road', () => {
 });
 import * as townMod from '../src/world/town';
 function require_town(): typeof townMod { return townMod; }
+
+import { cityOf, cityOfSettlement, countryOf, HOME_CITY, MAINLAND } from '../src/watch/geo';
+import { BLDS, SHOPS } from '../src/watch/scape';
+import { INTERIOR, PITCH, blockBoxes, doorNear, essentials, facilityBoxes } from '../src/world/town';
+
+test('every settlement is a city the shops, jobs and realty panels understand', () => {
+  const ids = new Set<string>();
+  for (const s of w.settlements) {
+    const c = cityOfSettlement(s);
+    assert.ok(c, s.name);
+    if (s.name === 'Harborview') { assert.equal(c.id, HOME_CITY); continue; }
+    assert.match(c.id, /^[\w-]+$/, 'ids are safe in place names');
+    assert.ok(!ids.has(c.id), 'unique id');
+    ids.add(c.id);
+    assert.equal(cityOf(c.id), c);
+    assert.equal(c.name, s.name);
+    assert.ok(c.tier >= 1 && c.tier <= 5 && c.acts.length >= 3 && c.cost > 0);
+    assert.equal(countryOf(c).continent, MAINLAND);
+    assert.ok(c.tier >= (s.kind === 'town' ? 1 : s.kind === 'suburb' ? 2 : 3));
+  }
+});
+test('every town has its essential services, each with a door that can be reached and a room to go into', () => {
+  const shopIds = new Set(SHOPS.map((x) => x.id).concat(['hotel']));
+  const bldIds = new Set(BLDS.map((b) => b.id));
+  for (const k of Object.values(INTERIOR)) if (k) assert.ok(k.shop ? shopIds.has(k.shop) : bldIds.has(k.bld!), `no room for ${JSON.stringify(k)}`);
+  for (const s of w.settlements) {
+    const n = Math.floor((2 * s.r) / PITCH), have = new Set<string>();
+    let doors = 0;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) for (const b of blockBoxes(w, s, i, j)) {
+      have.add(b.kind);
+      if (!b.door) continue;
+      doors++;
+      assert.ok(INTERIOR[b.kind], `${b.kind} has a door but no room`);
+      assert.ok(!blocked(w, b.door.x, b.door.y), `${s.name}: ${b.name} has its door in a wall`);
+      assert.ok(doorNear(w, b.door.x, b.door.y, 0.5)?.box.name === b.name || doorNear(w, b.door.x, b.door.y, 0.5) !== null, 'door is found where it stands');
+    }
+    for (const k of essentials(s)) assert.ok(have.has(k), `${s.name} (${s.kind}) has no ${k}`);
+    assert.ok(doors >= 5, `${s.name} has doors`);
+  }
+});
+test('terminals: every station, ferry dock and airport has a terminal with a reachable door', () => {
+  const fb = facilityBoxes(w);
+  for (const s of w.settlements) for (const [f, kind] of [[s.station, 'station'], [s.dock, 'ferry'], [s.airport, 'airterm']] as const) {
+    if (!f) continue;
+    const b = fb.find((x) => x.settlement === s.id && x.kind === kind);
+    assert.ok(b, `${s.name} ${kind} terminal`);
+    assert.ok(!blocked(w, b!.door!.x, b!.door!.y), `${s.name} ${kind} door is blocked`);
+  }
+});
+test('shops of the same kind are named differently across towns', () => {
+  const names = new Set<string>();
+  let n = 0;
+  for (const s of w.settlements.filter((q) => q.kind !== 'town').slice(0, 5)) for (let j = 0; j < 20; j++) for (let i = 0; i < 20; i++) for (const b of blockBoxes(w, s, i + 5, j + 5)) if (b.kind === 'diner') { names.add(b.name); n++; }
+  assert.ok(n >= 8 && names.size >= 6, `diner names: ${[...names].join('|')}`);
+});

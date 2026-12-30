@@ -38,6 +38,7 @@ ok(s0 && s0.surface === 'road', 'A starts on the road: ' + JSON.stringify(s0));
 ok(s0 && s0.chunks.built >= 9, 'ground chunks were built around A');
 await A.screenshot({ path: join(root, 'e2e-out', 'country-start.png') });
 // drive: hold W for a few seconds
+await A.waitForTimeout(4000);
 await key(A, 'keydown', 'KeyW');
 await A.waitForTimeout(6000);
 const s1 = await st(A);
@@ -49,6 +50,9 @@ await key(A, 'keyup', 'KeyW');
 ok(await until(A, () => window.__f1.watch.world.crowd.some((p) => p.cv), 8000), 'A sees B as a car');
 ok(await until(B, () => window.__f1.watch.world.crowd.some((p) => p.cv), 8000), 'B sees A as a car');
 await B.screenshot({ path: join(root, 'e2e-out', 'country-B.png') });
+await key(B, 'keydown', 'KeyE');
+ok(await until(A, () => window.__f1.watch.world.crowd.some((p) => !p.cv && p.pose), 8000), 'A sees B walking after B steps out');
+await key(B, 'keydown', 'KeyE');
 // a city and a bridge, for the pictures
 await W(A, () => { const c = window.__f1.watch.country, w = c.world; const s = w.settlements.find((q) => q.kind === 'city'); const a = window.__f1.watch.axes(w, s)[0]; c.cc.s.x = (a.x0 + a.x1) / 2; c.cc.s.y = (a.y0 + a.y1) / 2; c.cc.s.yaw = Math.atan2(a.y1 - a.y0, a.x1 - a.x0); c.cc.s.v = 0; });
 await A.waitForTimeout(3500);
@@ -58,6 +62,37 @@ ok((await st(A)).surface !== undefined, 'A is in the city');
 await W(A, () => { const c = window.__f1.watch.country, w = c.world; const r = w.roads.filter((q) => q.kind === 'highway' && q.bridges.length).sort((a, b) => b.bridges.length - a.bridges.length)[0]; const b = r.bridges[0]; const i = Math.max(0, b.i0 - 12); c.cc.s.x = r.pts[i][0]; c.cc.s.y = r.pts[i][1]; c.cc.s.yaw = Math.atan2(r.pts[i + 1][1] - r.pts[i][1], r.pts[i + 1][0] - r.pts[i][0]); c.cc.s.v = 0; });
 await A.waitForTimeout(3500);
 await A.screenshot({ path: join(root, 'e2e-out', 'country-bridge.png') });
+// on foot into a shop of a suburb, use the counter, come back out
+await W(A, () => { const c = window.__f1.watch.country, w = c.world; const s = w.settlements.find((q) => q.kind === 'suburb'); const a = window.__f1.watch.axes(w, s)[0]; c.cc.s.x = (a.x0 + a.x1) / 2; c.cc.s.y = (a.y0 + a.y1) / 2; c.cc.s.yaw = 0; c.cc.s.v = 0; });
+await A.waitForTimeout(1500);
+await key(A, 'keydown', 'KeyE'); await A.waitForTimeout(300);
+ok(await W(A, () => !!window.__f1.watch.country.foot), 'E gets you out of the car');
+const diner = await W(A, () => window.__f1.watch.debugDoor('diner'));
+ok(!!diner, 'the suburb has a diner: ' + diner);
+await A.waitForTimeout(1200);
+await A.screenshot({ path: join(root, 'e2e-out', 'country-foot.png') });
+await key(A, 'keydown', 'KeyE'); await A.waitForTimeout(800);
+ok((await W(A, () => window.__f1.watch.state)) === 'away', 'E at the door goes inside');
+ok((await W(A, () => window.__f1.watch.scape?.title)) === diner, 'the room carries the building name');
+ok(await W(A, () => window.__f1.watch.world.place.startsWith('city:')), 'inside, you share the shop place with others: ' + (await W(A, () => window.__f1.watch.world.place)));
+// the counter: walk to the menu spot and press E
+const menu = await W(A, () => { const w = window.__f1.watch, sp = w.scape.spots.find((q) => q.kind === 'menu' || (q.kind === 'seat' && q.data)); if (!sp) return null; w.walker.x = sp.x; w.walker.y = sp.y; return sp.kind; });
+ok(!!menu, 'the diner has a counter');
+await A.screenshot({ path: join(root, 'e2e-out', 'country-diner.png') });
+await W(A, () => { const w = window.__f1.watch, sp = w.scape.spots.find((q) => q.data === 'leave'); w.walker.x = sp.x; w.walker.y = sp.y; });
+await key(A, 'keydown', 'KeyE'); await A.waitForTimeout(800);
+ok((await W(A, () => window.__f1.watch.state)) === 'country', 'the door takes you back out to the street');
+ok(await W(A, () => window.__f1.watch.country.foot !== null && window.__f1.watch.wallet.data.travel.where === 'harborview'), 'on foot at the door, travel place restored');
+// the job centre desk opens the jobs panel
+const jc = await W(A, () => window.__f1.watch.debugDoor('jobcentre'));
+ok(!!jc, 'a job centre: ' + jc);
+await key(A, 'keydown', 'KeyE'); await A.waitForTimeout(800);
+await W(A, () => { const w = window.__f1.watch, sp = w.scape.spots.find((q) => q.data === 'jobs'); w.walker.x = sp.x; w.walker.y = sp.y; });
+await key(A, 'keydown', 'KeyE'); await A.waitForTimeout(500);
+ok(await W(A, () => window.__f1.watch.ui.panelOpen), 'the job board opens the jobs panel');
+await W(A, () => window.__f1.watch.ui.hidePanel());
+await W(A, () => { const w = window.__f1.watch, sp = w.scape.spots.find((q) => q.data === 'leave'); w.walker.x = sp.x; w.walker.y = sp.y; });
+await key(A, 'keydown', 'KeyE'); await A.waitForTimeout(800);
 // map
 await key(A, 'keydown', 'KeyM'); await A.waitForTimeout(1500);
 await A.screenshot({ path: join(root, 'e2e-out', 'country-map.png') });
@@ -65,7 +100,7 @@ await key(A, 'keydown', 'KeyM');
 // tow home: Esc twice
 const money0 = await W(A, () => window.__f1.watch.wallet.money);
 await key(A, 'keydown', 'Escape'); await key(A, 'keydown', 'Escape');
-ok(await until(A, () => window.__f1.watch.state === 'town', 4000), 'tow truck brings A back to town');
+ok(await until(A, () => window.__f1.watch.state === 'town', 4000), 'tow truck brings A back to town: ' + (await W(A, () => window.__f1.watch.state + ' foot=' + !!window.__f1.watch.country.foot + ' armed=' + window.__f1.watch.country.towArmed)));
 ok((await W(A, () => window.__f1.watch.wallet.money)) <= money0, 'towing is not free money');
 ok(await until(A, () => window.__f1.watch.world.place === 'town', 3000), 'A is back in the town place');
 // B drives to Harborview on foot? (H only works at Harborview itself) - B goes home by tow too

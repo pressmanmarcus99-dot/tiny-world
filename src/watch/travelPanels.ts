@@ -6,6 +6,9 @@ import { dateAt, shortDate } from './calendar';
 import { clockText, hourAt } from './gameClock';
 import type { Wallet } from './save';
 import { jobInfo } from '../jobs/catalog';
+import { getWorld } from '../world/world';
+import { nowSeconds } from '../world/transit';
+import { departPanel } from './departPanel';
 
 export interface TravelCtx {
   w: Wallet;
@@ -69,13 +72,9 @@ function routeButtons(ctx: TravelCtx, only?: Mode): TPanel['buttons'] {
 
 /** A station, ferry terminal or airport in Harborview. */
 export function transitPanel(arch: string, title: string, ctx: TravelCtx): TPanel {
-  const mode: Mode = arch === 'train' ? 'train' : arch === 'boat' ? 'boat' : 'plane';
-  const t = tr(ctx.w);
-  const lines = [mode === 'train' ? 'Trains run to every city on this continent. A commute pass makes the same route cheap for two weeks.' : mode === 'boat' ? 'Ferries link the ports. Slow, cheap and scenic.' : 'Flights go to any airport in the world. Quick, but you pay for it and check in takes a while.', status(ctx.w)];
-  if (t.pass) lines.push(`Your pass: ${cityOf(t.pass.a)?.name} ⇄ ${cityOf(t.pass.b)?.name} (${MODE_INFO[t.pass.mode].name}), ${t.pass.trips} trips left${ctx.now > t.pass.until ? ', expired' : ''}`);
-  lines.push('Journeys take game hours: one real minute is one game hour, and you can leave the game running while you travel.');
-  const passes: TPanel['buttons'] = mode === 'train' ? CITIES.filter((c) => c.id !== HOME_CITY && modesBetween(HOME_CITY, c.id).includes('train') && !accessError(t, c)).sort((a, b) => km(cityOf(HOME_CITY) as City, a) - km(cityOf(HOME_CITY) as City, b)).slice(0, 5).map((c) => ({ id: `pass:${c.id}:train`, label: `🎫 COMMUTE PASS  ·  ${c.name} ⇄ Harborview  ·  12 trips, 14 days  ·  ${fmt(passPrice(HOME_CITY, c.id, 'train') ?? 0)}`, disabled: ctx.w.money < (passPrice(HOME_CITY, c.id, 'train') ?? 0) })) : [];
-  return { id: `travel:${arch}`, title: title.toUpperCase(), lines, buttons: [...routeButtons(ctx, mode), ...passes, { id: 'close', label: 'Leave' }] };
+  const w = getWorld();
+  const home = w.settlements.find((q) => q.name === 'Harborview') ?? w.settlements[0];
+  return departPanel(w, home.id, arch === 'train' ? 'train' : arch === 'boat' ? 'ferry' : 'plane', nowSeconds(), ctx.w.money, title.toUpperCase());
 }
 
 /** The hub for the city you are in (not Harborview), or the journey screen. */
@@ -92,12 +91,13 @@ export function awayPanel(ctx: TravelCtx, page: 'hub' | 'travel' = 'hub'): TPane
   const c = cityOf(t.where) as City;
   if (page === 'travel') return { id: 'travel:travel', title: `TRAVEL FROM ${c.name.toUpperCase()}`, lines: [status(w), 'Pick a destination and how to get there.'], buttons: [...routeButtons(ctx), { id: 'page:hub', label: 'Back' }] };
   const lives = t.livesIn === c.id;
+  const country = /^w\d/.test(c.id);
   const buttons: TPanel['buttons'] = [];
   for (const h of HOTELS) buttons.push({ id: `night:${h.id}`, label: `STAY A NIGHT  ·  ${h.name}  ·  ${fmt(hotelPrice(c.id, h.id))}  ·  rest and a mood lift${doneToday(t, `${c.id}:night`, now) ? '  (done today)' : ''}`, disabled: w.money < hotelPrice(c.id, h.id) || doneToday(t, `${c.id}:night`, now) });
   for (const a of c.acts) buttons.push({ id: `act:${a.id}`, label: `${a.name}  ·  ${fmt(actPrice(c.id, a.price))}${doneToday(t, `${c.id}:${a.id}`, now) ? '  (done today)' : ''}`, disabled: w.money < actPrice(c.id, a.price) || doneToday(t, `${c.id}:${a.id}`, now) });
   if (lives) buttons.push({ id: 'sleep', label: 'SLEEP AT YOUR FLAT  ·  free (your rent covers it)', disabled: doneToday(t, `${c.id}:home`, now) });
   else buttons.push({ id: 'move', label: `MOVE HERE  ·  ${fmt(moveFee(c.id))} one-off, then ${fmt(rentOf(c.id))} rent per game day`, cls: 'warn', disabled: w.money < moveFee(c.id) || commuteModes(c.id).length === 0 });
-  if (lives && t.livesIn !== HOME_CITY) {
+  if (!country && lives && t.livesIn !== HOME_CITY) {
     const m = commuteModes(c.id)[0];
     if (m) {
       const f = fareFor(t, c.id, HOME_CITY, m, now);
@@ -105,10 +105,10 @@ export function awayPanel(ctx: TravelCtx, page: 'hub' | 'travel' = 'hub'): TPane
     }
   }
   const back = commuteModes(c.id).sort((a, b) => (quote(c.id, HOME_CITY, a)?.fare ?? 0) - (quote(c.id, HOME_CITY, b)?.fare ?? 0))[0];
-  if (back && !(lives && t.livesIn !== HOME_CITY)) buttons.push({ id: `go:${HOME_CITY}:${back}`, label: `GO BACK TO HARBORVIEW  ·  ${MODE_INFO[back].icon} ${fmt(quote(c.id, HOME_CITY, back)?.fare ?? 0)}`, cls: 'go' });
-  if (passFor(t, c.id, HOME_CITY, 'train', now) === null && c.id !== HOME_CITY && modesBetween(c.id, HOME_CITY).includes('train')) buttons.push({ id: `pass:${c.id}:train`, label: `🎫 COMMUTE PASS to Harborview  ·  12 trips, 14 days  ·  ${fmt(passPrice(c.id, HOME_CITY, 'train') ?? 0)}`, disabled: w.money < (passPrice(c.id, HOME_CITY, 'train') ?? 0) });
-  buttons.push({ id: 'page:travel', label: 'TRAVEL ELSEWHERE…' });
-  return { id: 'travel:hub', title: `${name(c).toUpperCase()}`, lines: [c.blurb, status(w), `You live in ${cityOf(t.livesIn)?.name}.${t.pass ? `  Pass: ${cityOf(t.pass.a)?.name} ⇄ ${cityOf(t.pass.b)?.name}, ${t.pass.trips} trips` : ''}`, `Been to ${t.visited.length} of ${CITIES.length} cities  ·  ${t.nights} nights away`], buttons };
+  if (!country && back && !(lives && t.livesIn !== HOME_CITY)) buttons.push({ id: `go:${HOME_CITY}:${back}`, label: `GO BACK TO HARBORVIEW  ·  ${MODE_INFO[back].icon} ${fmt(quote(c.id, HOME_CITY, back)?.fare ?? 0)}`, cls: 'go' });
+  if (!country && passFor(t, c.id, HOME_CITY, 'train', now) === null && c.id !== HOME_CITY && modesBetween(c.id, HOME_CITY).includes('train')) buttons.push({ id: `pass:${c.id}:train`, label: `🎫 COMMUTE PASS to Harborview  ·  12 trips, 14 days  ·  ${fmt(passPrice(c.id, HOME_CITY, 'train') ?? 0)}`, disabled: w.money < (passPrice(c.id, HOME_CITY, 'train') ?? 0) });
+  if (!country) buttons.push({ id: 'page:travel', label: 'TRAVEL ELSEWHERE…' });
+  return { id: 'travel:hub', title: `${name(c).toUpperCase()}`, lines: [c.blurb, ...(country ? ['To leave town: drive, or use the station, dock or airport (the timetable is at their desks).'] : []), status(w), `You live in ${cityOf(t.livesIn)?.name}.${t.pass ? `  Pass: ${cityOf(t.pass.a)?.name} ⇄ ${cityOf(t.pass.b)?.name}, ${t.pass.trips} trips` : ''}`, `Been to ${t.visited.length} of ${CITIES.length} cities  ·  ${t.nights} nights away`], buttons };
 }
 
 const BOARD: Record<City['look'], string[]> = {

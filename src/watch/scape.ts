@@ -321,7 +321,7 @@ function city(c: City, lives: boolean): Scape {
   const north: Array<[string, string, SpotKind, string]> = [
     ['hotel', `${shopLabel(c, 'hotel')} (rooms and holiday stays)`, 'panel', 'shop:hotel'],
     ['cafe', 'the café', 'menu', 'cafe'],
-    ['station', 'the station and port (journeys)', 'panel', 'travel'],
+    ['station', 'the station (see the timetable)', 'panel', 'depart:train'],
     ['jobs', 'the job board (work here, paid at local rates)', 'panel', 'jobs'],
     ['realty', lives ? 'your flat (sleep, free)' : 'the estate agent (move here)', 'panel', lives ? 'sleep' : 'move'],
   ];
@@ -407,7 +407,7 @@ function hotel(c: City): Scape {
 }
 
 /** Harborview's motor businesses and travel terminals, as rooms you walk into (their counters open the same panels as before). */
-export interface Bld { id: string; title: string; L: number; desk: string; cars: number; lifts: number; benches: number; kiosk: boolean }
+export interface Bld { id: string; title: string; L: number; desk: string; cars: number; lifts: number; benches: number; kiosk: boolean; /** What the desk does when it is not Harborview's own panel (see watchMode.interactAway). */ data?: string }
 export const BLDS: ReadonlyArray<Bld> = [
   { id: 'dealer', title: 'Prestige Motors showroom', L: 26, desk: 'the sales desk (cars, trade-ins, work a shift)', cars: 4, lifts: 0, benches: 1, kiosk: false },
   { id: 'usedlot', title: "Honest Joe's office", L: 16, desk: "Joe's desk (used cars, sell yours)", cars: 0, lifts: 0, benches: 1, kiosk: false },
@@ -417,6 +417,9 @@ export const BLDS: ReadonlyArray<Bld> = [
   { id: 'boatshop', title: 'Harbor Boats & Marine', L: 20, desk: 'the boat counter (boats, fuel, repairs)', cars: 2, lifts: 0, benches: 1, kiosk: false },
   { id: 'tackle', title: 'Hook & Line Tackle Shop', L: 18, desk: 'the tackle counter (rods, bait, selling fish)', cars: 0, lifts: 0, benches: 1, kiosk: false },
   { id: 'sportsstore', title: 'Home Run Sports', L: 20, desk: 'the sports counter (bats, cleats, basketball shoes)', cars: 0, lifts: 0, benches: 1, kiosk: false },
+  { id: 'jobcentre', title: 'Job Centre', L: 18, desk: 'the job board (work a shift, paid at local rates)', cars: 0, lifts: 0, benches: 2, kiosk: false, data: 'jobs' },
+  { id: 'realty', title: 'Realty office', L: 16, desk: "the agent's desk (move here, find a home)", cars: 0, lifts: 0, benches: 1, kiosk: false, data: 'hub' },
+  { id: 'hall', title: 'Town Hall', L: 28, desk: "the clerk's window (local government)", cars: 0, lifts: 0, benches: 3, kiosk: false, data: 'hall' },
   { id: 'casino', title: 'Lucky Strike Casino', L: 44, desk: '', cars: 0, lifts: 0, benches: 0, kiosk: false },
   { id: 'station', title: 'Central Station concourse', L: 32, desk: 'the ticket office (journeys and passes)', cars: 0, lifts: 0, benches: 4, kiosk: true },
   { id: 'ferry', title: 'Harbor Ferry Terminal', L: 22, desk: 'the ticket booth (sailings)', cars: 0, lifts: 0, benches: 3, kiosk: true },
@@ -454,7 +457,9 @@ function building(c: City, id: string): Scape {
   if (id === 'casino') return casinoFloor(s);
   // the counter
   s.solids.push({ x0: 7.2, y0: -2.4, x1: 8.4, y1: 2.4 });
-  s.spots.push({ id: 'desk', kind: 'panel', x: 6, y: 0, yaw: 0, label: d.desk, data: 'bld', reach: 2.2 });
+  // the terminals' desks show the real timetable (trains, ferries and planes you can ride)
+  const dep = id === 'station' ? 'depart:train' : id === 'ferry' ? 'depart:ferry' : id === 'airterm' ? 'depart:plane' : '';
+  s.spots.push({ id: 'desk', kind: 'panel', x: 6, y: 0, yaw: 0, label: d.desk, data: dep || (d.data ?? 'bld'), reach: 2.2 });
   s.staff.push({ a: [9.6, -1.8], b: [9.6, 1.8], speed: 0.5, color: 0x2a3a6a, id: 962, name: 'the clerk' });
   for (let i = 0; i < d.cars; i++) {
     const x = 13 + (i >> 1) * 6.5;

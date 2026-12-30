@@ -615,3 +615,11 @@ Scrapping the 144 cities for one continuous country. This stage is the generator
 
 ## v0.55.0 - the country, stage 2: seeing and driving it
 Streamed 3D country (terrain, water, roads, bridges, trees, stand-in towns) and driving across it, multiplayer. New: src/world/{chunks,index,drive,town,mapDraw}.ts, src/watch/countryMode.ts, tests/country.test.ts, scripts/e2e-country.mjs (two browsers, 16 checks), renderer.deleteMesh, drawSky(eye, mountains). The world generator no longer depends on the JS engine's Array.sort (same country as before). Server: 'country' place with 130 x 90 km positions and a 9 km interest radius. Next: stage 3 (real towns and cities).
+
+## v0.57.0 - the country, stage 4: trains, ferries and planes you ride
+- New `src/world/transit.ts`, `vehicles.ts`, `src/watch/departPanel.ts`; see WORLD.md Stage 4.
+- Timetable-driven vehicles (same for everyone), boarding on foot or from a desk, inside/outside cameras, rider tags in multiplayer, timetable panels at every terminal desk, abstract travel UI retired.
+- `tests/transit.test.ts` (9 tests): services exist for every line, trapezoid maths, no teleports, exact stops, planes clear of terrain and lined up with runways, ferries berth in water, timetable panel. `scripts/e2e-transit.mjs` (19 checks): two browsers board one train, ride, see each other aboard, get off; plane flight; ferry sailing.
+
+## v0.56.0 - the country, stage 3: towns you can walk into
+Named, working buildings in every town, suburb and city; walk on foot in the country; doors open the game's existing shop and business rooms for that town. New: town.ts services/doors/names/terminals, geo.ts settlement-to-City adapter (cityOfSettlement), on-foot mode in countryMode.ts, Job Centre / Realty / Town Hall rooms (scape.ts), tests (12 in country.test.ts), e2e now 26 checks incl. a diner counter, job board and walking multiplayer. Streaming budget fix (slow frames no longer slow the car). Next: stage 4 (real trains, ferries and planes).

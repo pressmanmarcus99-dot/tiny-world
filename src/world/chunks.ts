@@ -1,11 +1,12 @@
 // Turns a 1 km square of the country into meshes: ground, water, roads and rails (with bridges), trees, and the stand-in towns.
 // Pure (returns MeshData), so it is testable without a GPU. The streamer in watch/countryMode.ts uploads and caches them.
+import { pierOf } from './transit';
 import { MeshBuilder, hex, type MeshData, type RGB } from '../engine/mesh';
 import { WORLD_H, WORLD_W } from './terrain';
 import type { Route, Settlement, World } from './world';
 import { roadIndex } from './index';
 import { clamp, hash2, noise2 } from './rng';
-import { PITCH, STREET, axesOf, blockBoxes, cellRange } from './town';
+import { PITCH, STREET, axesOf, blockBoxes, cellRange, facilityBoxes, type Box } from './town';
 
 import { mat4Multiply, mat4RotationZ, mat4Translation, type Mat4 } from '../engine/mat4';
 const pose = (x: number, y: number, z: number, yaw: number): Mat4 => mat4Multiply(mat4Translation(x, y, z), mat4RotationZ(yaw));
@@ -245,17 +246,31 @@ export function treeChunk(w: World, cx: number, cy: number): MeshData | null {
 
 // ------------------------------------------------------------------ settlements and their facilities
 const PAVE = hex(0xa9a69c), PLAZA = hex(0x8a9a7a);
+/** One building: walls and roof, and for a service a door, an awning and a roof sign in its own colour so you can tell what it is. */
+function drawBuilding(b: MeshBuilder, bb: Box, z: number): void {
+  const mx = (bb.x0 + bb.x1) / 2, my = (bb.y0 + bb.y1) / 2, w = bb.x1 - bb.x0, d = bb.y1 - bb.y0;
+  b.box(mx, my, z + bb.h / 2, w, d, bb.h, hex(bb.color));
+  b.box(mx, my, z + bb.h + 0.2, w + 0.6, d + 0.6, 0.4, hex(0x55524e));
+  if (!bb.door) return;
+  const c = Math.cos(bb.door.yaw), s = Math.sin(bb.door.yaw), along = Math.abs(c) > 0.5;
+  const wx = bb.door.x + c * 1.8, wy = bb.door.y + s * 1.8; // the wall point of the door
+  const sign = hex(bb.sign);
+  b.box(wx - c * 0.1, wy - s * 0.1, z + 1.3, along ? 0.5 : 2.6, along ? 2.6 : 0.5, 2.6, hex(0x2a2220));
+  b.box(wx - c * 0.9, wy - s * 0.9, z + 3.2, along ? 2.0 : 5.0, along ? 5.0 : 2.0, 0.35, sign);
+  const sw = Math.min(bb.h > 9 ? 9 : 8, (along ? d : w) * 0.7);
+  b.box(wx - c * 0.2, wy - s * 0.2, z + Math.min(bb.h - 0.6, 4.6), along ? 0.4 : sw, along ? sw : 0.4, 1.0, sign);
+}
 /** Block buildings, streets, runways, platforms and piers for every settlement that touches the chunk. */
 export function townChunk(w: World, cx: number, cy: number): { solid: MeshData | null; flat: MeshData | null } {
   const ox = cx * CH, oy = cy * CH;
   const solid = new MeshBuilder(), flat = new MeshBuilder();
   let any = false;
   for (const s of w.settlements) {
-    if (s.x + s.r < ox || s.x - s.r > ox + CH || s.y + s.r < oy || s.y - s.r > oy + CH) continue;
-    any = true;
+    const touch = !(s.x + s.r < ox || s.x - s.r > ox + CH || s.y + s.r < oy || s.y - s.r > oy + CH);
+    if (touch) any = true;
     const [i0, i1] = cellRange(s, ox, ox + CH - 0.001);
     const [jj0, jj1] = cellRange({ ...s, x: s.y, y: s.x } as Settlement, oy, oy + CH - 0.001);
-    for (let j = jj0; j <= jj1; j++) for (let i = i0; i <= i1; i++) {
+    if (touch) for (let j = jj0; j <= jj1; j++) for (let i = i0; i <= i1; i++) {
       const bx = s.x - s.r + i * PITCH, by = s.y - s.r + j * PITCH;
       if (Math.floor((bx + PITCH / 2) / CH) !== cx || Math.floor((by + PITCH / 2) / CH) !== cy) continue;
       if (Math.hypot(bx + PITCH / 2 - s.x, by + PITCH / 2 - s.y) > s.r * 0.99) continue;
@@ -263,12 +278,9 @@ export function townChunk(w: World, cx: number, cy: number): { solid: MeshData |
       const boxes = blockBoxes(w, s, i, j);
       flat.box(bx + PITCH / 2, by + PITCH / 2, z + 0.02, PITCH, PITCH, 0.2, ASPHALT_OLD);
       flat.box(bx + PITCH / 2, by + PITCH / 2, z + 0.12, PITCH - STREET, PITCH - STREET, 0.2, boxes.length ? PAVE : PLAZA);
-      for (const bb of boxes) {
-        solid.box((bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2, z + bb.h / 2, bb.x1 - bb.x0, bb.y1 - bb.y0, bb.h, hex(bb.color));
-        solid.box((bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2, z + bb.h + 0.2, bb.x1 - bb.x0 + 0.6, bb.y1 - bb.y0 + 0.6, 0.4, hex(0x55524e));
-      }
-    }
-    for (const a of axesOf(w, s)) {
+      for (const bb of boxes) drawBuilding(solid, bb, z);
+          }
+    if (touch) for (const a of axesOf(w, s)) {
       const mx = (a.x0 + a.x1) / 2, my = (a.y0 + a.y1) / 2;
       if (Math.floor(mx / CH) !== cx || Math.floor(my / CH) !== cy) continue;
       const len = Math.hypot(a.x1 - a.x0, a.y1 - a.y0), yaw = Math.atan2(a.y1 - a.y0, a.x1 - a.x0);
@@ -277,14 +289,15 @@ export function townChunk(w: World, cx: number, cy: number): { solid: MeshData |
       flat.setTransform(null);
     }
     if (s.airport && Math.floor(s.airport.x / CH) === cx && Math.floor(s.airport.y / CH) === cy) {
+      any = true;
       const a = s.airport, yaw = a.yaw ?? 0, len = a.len ?? 1600, z = w.terrain.height(a.x, a.y);
       flat.setTransform(pose(a.x, a.y, z, yaw));
       flat.box(0, 0, 0.15, len, 40, 0.3, ASPHALT);
       for (let k = -len / 2 + 60; k < len / 2 - 60; k += 50) flat.box(k, 0, 0.35, 24, 1, 0.1, WHITE);
       flat.setTransform(null);
-      solid.box(a.x + Math.cos(yaw + Math.PI / 2) * 90, a.y + Math.sin(yaw + Math.PI / 2) * 90, z + 6, 60, 36, 12, hex(0xc9c4b8));
     }
     if (s.station && Math.floor(s.station.x / CH) === cx && Math.floor(s.station.y / CH) === cy) {
+      any = true;
       const a = s.station, z = w.terrain.height(a.x, a.y), yaw = a.yaw ?? 0;
       solid.setTransform(pose(a.x, a.y, z, yaw));
       solid.box(0, 0, 0.5, 80, 7, 1.0, CONCRETE);
@@ -293,12 +306,19 @@ export function townChunk(w: World, cx: number, cy: number): { solid: MeshData |
       solid.setTransform(null);
     }
     if (s.dock && Math.floor(s.dock.x / CH) === cx && Math.floor(s.dock.y / CH) === cy) {
-      const a = s.dock, yaw = a.yaw ?? 0, len = a.len ?? 70;
+      any = true;
+      const a = s.dock, pr = pierOf(w, s.id), yaw = pr?.yaw ?? a.yaw ?? 0, len = pr?.len ?? a.len ?? 70;
       solid.setTransform(pose(a.x, a.y, 0, yaw));
       solid.box(len / 2, 0, 1.0, len, 8, 0.6, hex(0x8a6a45));
       for (let k = 4; k < len; k += 10) { solid.box(k, 3.4, -0.5, 0.6, 0.6, 3, hex(0x4a3a2a)); solid.box(k, -3.4, -0.5, 0.6, 0.6, 3, hex(0x4a3a2a)); }
       solid.setTransform(null);
     }
+  }
+  for (const fb of facilityBoxes(w)) {
+    const mx = (fb.x0 + fb.x1) / 2, my = (fb.y0 + fb.y1) / 2;
+    if (Math.floor(mx / CH) !== cx || Math.floor(my / CH) !== cy) continue;
+    any = true;
+    drawBuilding(solid, fb, w.terrain.height(mx, my));
   }
   if (!any) return { solid: null, flat: null };
   const so = solid.build(), fl = flat.build();

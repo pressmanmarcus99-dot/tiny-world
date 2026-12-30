@@ -43,7 +43,8 @@ import { ringLock, DIVISION_NAME, MIN_RATING, buyoutCost, divisionOf, offers as 
 import { CameraRig, SHOT_NAMES, TvDirector, shotView, type DirectorMode, type ShotKind } from './tvcam';
 import { lerpSnapshot } from '../physics/vehicle';
 import { MIN_STAKE } from './odds';
-import { axesOf } from '../world/town';
+import { axesOf, blockBoxes, INTERIOR, type Box } from '../world/town';
+import type { Settlement } from '../world/world';
 import { lotFits, outYawOf, TOWN_BOUNDS } from './city';
 import { PlaceClient } from './placeMode';
 import { ParkClient } from './parkMode';
@@ -59,7 +60,7 @@ import { CHARGE_PRICE, FUEL_PRICE, crash, drive as driveCar, kindOf as carKind, 
 import { carMesh } from './carScene';
 import { decodeMods, encodeMods } from './mods';
 import { skyline, route as routeMesh, LOOP as ROUTE_LOOP } from './awayScene';
-import { CITIES, cityOf, HOME_CITY, MODE_INFO } from './geo';
+import { CITIES, cityOf, HOME_CITY, MODE_INFO, cityOfSettlement } from './geo';
 import { districtOf, styleOf } from './district';
 import { CAR_MODELS, COLORS, newCar, seatsOf, valueOf as carValue } from './cars';
 import { atHome, boarding, noteWorth, evict as evictHome, payRent, rentDue, tickTrip } from './travel';
@@ -80,7 +81,10 @@ import { describeNeeds } from './needs';
 import { VenueClient } from './venueMode';
 import { SPORTS, type SportId } from '../sports/league';
 import { ArenaClient } from './arenaMode';
-import { CountryClient } from './countryMode';
+import { shopLabel } from './scape';
+import { CountryClient, DRIVE_HELP } from './countryMode';
+import { departPanel } from './departPanel';
+import { nowSeconds, services, skew, skewFor, stateByKey, stateOf, type VKind } from '../world/transit';
 import { EMOTES } from '../arena/game/cosmetics';
 import { PICKABLE, TIERS, tierById } from '../arena/room';
 import { WEAPONS } from '../arena/weapons/definitions';
@@ -93,6 +97,7 @@ import { jobVariants } from '../jobs/sim';
 import { QUALS, qualError, shiftLine } from '../jobs/schedule';
 import { JOB_INFO, jobInfo, LEVEL_PAY, LEVEL_TITLES, LEVEL_XP } from '../jobs/catalog';
 import { STOCKS, stockHistory, stockPrice, tickAt } from './stocks';
+import { MusicSystem } from './music';
 
 export type WatchState = 'off' | 'menu' | 'live' | 'home' | 'town' | 'arena' | 'country' | 'venue' | 'job' | 'place' | 'park' | 'away';
 
@@ -119,6 +124,7 @@ export class WatchMode {
   private shownFor = '';
   readonly walker = new Walker();
   readonly townMap = new TownMap();
+  private readonly music: MusicSystem;
   /** The clothing store: the look you are trying on (null when not shopping) and the page you are on. */
   private fit: Look | null = null;
   private fitTab: Slot | 'skin' = 'shoes';
@@ -206,6 +212,8 @@ export class WatchMode {
   country!: CountryClient;
   /** Where in town you left for the highway, so you come back to the same spot. */
   private countryFrom: { x: number; y: number; yaw: number } | null = null;
+  /** Set while you are inside a building of the country: where you were (so you come out on its doorstep) and the travel place to put back. */
+  private fromCountry: { sid: number; prevWhere: string; door: { x: number; y: number; yaw: number }; title: string } | null = null;
   private venue!: VenueClient;
   private privacy: { homes: Array<{ pid: number; privacy: string; invited: Array<{ phone: string; name: string }> }>; friends: Array<{ phone: string; name: string }> } = { homes: [], friends: [] };
   private jobs!: JobClient;
@@ -261,6 +269,8 @@ export class WatchMode {
     this.world = game.world;
     this.wallet = new Wallet();
     this.ui = new WatchUi();
+    this.music = new MusicSystem(this.wallet, this.world);
+    this.world.onMusic = (m) => this.music.receive(m);
     const ui = this.ui;
     ui.wallet = this.wallet;
     ui.phone.setClock(() => this.clockNow());
@@ -620,9 +630,14 @@ export class WatchMode {
       carMesh: (c) => this.carMeshFor(c),
       carCode: (c) => `${c.model}:${c.color}${encodeMods(c.mods) ? ':' + encodeMods(c.mods) : ''}`,
       otherCarMesh: (cv) => this.otherCarMesh(cv),
+      avatarMesh: (c, p, i) => this.avatarMesh(c, p, i),
+      meId: () => this.world.you.id,
+      lookCode: () => this.lookCodeForSend(),
+      enterBuilding: (b, st) => this.enterCountryBuilding(b, st),
       setTags: (t) => ui.setTags(t),
       toast: (m, ms) => ui.toast(m, ms),
       setPrompt: (t) => ui.setPrompt(t),
+      setHelp: (t, h) => ui.showHud(t, h),
       money: () => this.wallet.money,
       charge: (a) => { if (a > 0) this.wallet.add(-a); },
       save: () => this.wallet.save(),
@@ -975,6 +990,7 @@ export class WatchMode {
   /** Which shared place the server should put you in: the stands of a race, or a home with an address you can be visited at. */
   private desiredPlace(): string {
     if (this.state === 'town') return 'town';
+    if (this.state === 'country') return 'country';
     if (this.state === 'away') {
       const t = this.wallet.data.travel;
       return t.trip ? `veh:${t.trip.mode}:${t.trip.from}-${t.trip.to}:${t.trip.depart}` : `city:${t.where}${this.bld ? ':bld:' + this.bld : this.shopIn ? ':' + this.shopIn : ''}`;
@@ -1497,6 +1513,7 @@ export class WatchMode {
     if (!this.active || this.adPlayer.active) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+    if (this.music.handleKey(e)) return;
     if (this.state === 'menu') {
       if (e.code === 'Escape') this.openTown();
       return;
@@ -2128,6 +2145,7 @@ export class WatchMode {
       }
       return this.menuShow(menu);
     }
+    if (id.startsWith('board:')) return this.boardDo(id.slice(6));
     const r = travelAction(id, this.tctx());
     if (r.toast) this.ui.toast(r.toast, 3200);
     if (r.list) {
@@ -2220,6 +2238,7 @@ export class WatchMode {
     }
     if (sp.kind === 'panel') {
       const d = sp.data ?? '';
+      if (d === 'leave' && this.fromCountry) return this.exitToCountry();
       if (d === 'jobs') return this.jobsShow();
       if (d.startsWith('lot:')) return this.lotPanel(Number(d.slice(4)), sp);
       if (d.startsWith('shop:')) return this.setShop(d.slice(5));
@@ -2228,6 +2247,9 @@ export class WatchMode {
         return this.casinoC.trySit(tid, Number(k));
       }
       if (d.startsWith('casino:')) return this.casinoShow(d.slice(7) as CasinoGame);
+      if (d.startsWith('depart:')) return this.departShow(d.slice(7) as VKind);
+      if (d === 'soon') return void this.ui.toast('The trains, ferries and planes along the country\'s real lines are coming in the next update.', 3500);
+      if (d === 'hall') return void this.ui.toast('Local government (mayor, elections, taxes) is coming in a later update.', 3500);
       if (d === 'bld' && this.bld) return this.showPlace(this.bld);
       if (d === 'leave' && this.bld) return this.leaveBld();
       if (d === 'leave') return this.setShop(null);
@@ -2668,12 +2690,12 @@ export class WatchMode {
     this.keys.clear();
     this.world.setSubs(new Set());
     this.ui.setPrompt('');
-    this.ui.showHud('HIGHWAY', 'W/S gas and brake · A/D steer · Space handbrake · C camera · M map · Esc twice: tow truck home');
+    this.ui.showHud('HIGHWAY', DRIVE_HELP);
     this.country.enter(d.car, bx, by, yaw);
     this.ui.root.classList.remove('hidden');
   }
   private leaveCountry(why: 'town' | 'tow'): void {
-    const car = this.country.car;
+    const car = this.country.noCar ? null : this.country.car;
     this.country.leave();
     const f = this.countryFrom ?? { x: this.townReturn.x, y: this.townReturn.y, yaw: this.townReturn.yaw };
     if (car) {
@@ -2688,6 +2710,122 @@ export class WatchMode {
   /** (Tests) The main streets of a settlement. */
   axes(w: import('../world/world').World, s: import('../world/world').Settlement): ReturnType<typeof axesOf> {
     return axesOf(w, s);
+  }
+  private lookCodeForSend(): string | undefined {
+    return this.wallet.data.look ? encodeLook(this.wallet.look(this.world.you.id)) : undefined;
+  }
+  /** Go through the door of a shop, office or terminal in a town of the country. The rooms are the game's existing ones, run for that town. */
+  private enterCountryBuilding(b: Box, st: Settlement): void {
+    const room = INTERIOR[b.kind];
+    if (!room || !b.door) return;
+    const city = cityOfSettlement(st);
+    const t = this.wallet.data.travel;
+    this.fromCountry = { sid: st.id, prevWhere: t.where, door: { ...b.door, yaw: b.door.yaw + Math.PI }, title: b.name };
+    t.where = city.id;
+    this.bld = room.bld ?? null;
+    this.country.suspend();
+    this.enterAway();
+    if (room.shop) this.setShop(room.shop);
+    this.scapeKey = '';
+    const sc = this.scapeFor();
+    if (sc) {
+      sc.title = b.name;
+      if (room.shop) {
+        // the room was built for "the <Town> Diner"; this one has its own name
+        const old = shopLabel(city, room.shop).replace(/^the /, '');
+        for (const sp of sc.spots) sp.label = sp.label.split(`the ${old}`).join(b.name).split(old).join(b.name);
+      }
+    }
+    this.ui.showHud(b.name.toUpperCase(), 'WASD walk · E use · F stand up · P phone · the door takes you back out');
+    this.world.setPlace(this.desiredPlace());
+    this.ui.toast(`${b.name}. Walk up to the counter, a seat or the door and press E.`, 3000);
+  }
+  /** The timetable at the terminal desk you are standing at. */
+  private departShow(kind: VKind): void {
+    const sid = this.fromCountry?.sid ?? this.country.home().id;
+    this.awayKind = 'none';
+    this.ui.showPanel(departPanel(this.country.world, sid, kind, nowSeconds(), this.wallet.money));
+  }
+  /** Pressed "board" on the timetable: go out to the platform and step aboard. */
+  private boardDo(key: string): void {
+    const v = stateByKey(this.country.world, key, nowSeconds());
+    if (!v || v.at < 0 || v.leaves < 4) return void this.ui.toast('That one has just left. Pick the next.', 2400);
+    if (this.wallet.money < v.service.fare) return void this.ui.toast(`The fare is $${v.service.fare}.`, 2400);
+    this.ui.hidePanel();
+    if (this.fromCountry) {
+      this.exitToCountry();
+      this.country.board(key);
+      return;
+    }
+    // from Harborview's own streets: go out to the country on foot, with no car
+    this.countryFrom = { x: this.walker.x, y: this.walker.y, yaw: this.walker.yaw };
+    this.closeModals();
+    this.ui.hideAll();
+    this.state = 'country';
+    this.keys.clear();
+    this.world.setSubs(new Set());
+    this.ui.setPrompt('');
+    this.country.enter(newCar(CAR_MODELS[0].id, 0x888888, 'rider', 1), v.x, v.y, v.yaw, true);
+    this.ui.root.classList.remove('hidden');
+    this.country.board(key);
+  }
+  /** (Tests) Bring a departure forward: the first service of this kind has a vehicle boarding with 45 seconds left, and you stand beside it. */
+  debugTransit(kind: VKind, nth = 0): string | null {
+    const w = this.country.world;
+    const sv = services(w).filter((q) => q.kind === kind)[nth];
+    if (!sv) return null;
+    skew.offset = 0;
+    skew.offset = skewFor(w, sv, 0, nowSeconds(), 45);
+    const v = stateOf(w, sv, 0, nowSeconds());
+    const nx = -Math.sin(v.yaw), ny = Math.cos(v.yaw);
+    this.country.debugAt(v.x + nx * 6, v.y + ny * 6, v.yaw);
+    return v.key;
+  }
+  /** (Tests) Read or set the timetable clock skew. */
+  debugClock(off?: number): number {
+    if (off !== undefined) skew.offset = off;
+    return skew.offset;
+  }
+  /** (Tests) Where the first vehicle is. */
+  debugVehicle(key: string): { x: number; y: number; z: number; at: number; v: number } | null {
+    const v = stateByKey(this.country.world, key, nowSeconds());
+    return v ? { x: v.x, y: v.y, z: v.z, at: v.at, v: v.v } : null;
+  }
+  /** Out of a country building, onto its doorstep. */
+  private exitToCountry(): void {
+    const fc = this.fromCountry;
+    if (!fc) return;
+    this.fromCountry = null;
+    this.bld = null;
+    this.shopIn = null;
+    this.ui.hidePanel();
+    this.wallet.data.travel.where = fc.prevWhere;
+    this.scapeKey = '';
+    this.scape = null;
+    this.closeModals();
+    this.ui.hideAll();
+    this.state = 'country';
+    this.keys.clear();
+    this.world.setSubs(new Set());
+    this.ui.root.classList.remove('hidden');
+    this.country.resume(fc.door.x + Math.cos(fc.door.yaw) * 0.2, fc.door.y + Math.sin(fc.door.yaw) * 0.2, fc.door.yaw);
+    this.wallet.save();
+  }
+  /** (Tests) Teleport on foot to the door of the first building of this kind in the settlement the car is in. Returns its name. */
+  debugDoor(kind: string): string | null {
+    const c = this.country, car = c.cc;
+    if (!car) return null;
+    const st = c.world.settlementAt(car.s.x, car.s.y, 80);
+    if (!st) return null;
+    const n = Math.floor((2 * st.r) / 64);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) for (const b of blockBoxes(c.world, st, i, j)) {
+      if (b.kind !== kind || !b.door) continue;
+      car.s.x = b.door.x - Math.cos(b.door.yaw) * 9; car.s.y = b.door.y - Math.sin(b.door.yaw) * 9; car.s.yaw = b.door.yaw; car.s.v = 0;
+      if (c.foot) { c.foot.w.x = b.door.x; c.foot.w.y = b.door.y; c.foot.w.yaw = b.door.yaw; }
+      else { c.cc!.s.x = b.door.x; c.cc!.s.y = b.door.y; }
+      return b.name;
+    }
+    return null;
   }
   /** For tests and screenshots: put the first car you own on the highway out of Harborview. */
   debugCountry(side: 'e' | 'w' | 'n' | 's' = 'e'): boolean {

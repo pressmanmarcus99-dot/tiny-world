@@ -69,7 +69,7 @@ test('cities offer a hotel, a café, travel, their activities, and a flat or an 
   const c = cityOf('palmara')!;
   const a = buildScape('city', 1, c, false);
   const data = a.spots.map((x) => x.data);
-  for (const d of ['shop:hotel', 'cafe', 'travel', 'move', ...c.acts.map((x) => `act:${x.id}`)]) assert.ok(data.includes(d), d);
+  for (const d of ['shop:hotel', 'cafe', 'depart:train', 'move', ...c.acts.map((x) => `act:${x.id}`)]) assert.ok(data.includes(d), d);
   assert.ok(buildScape('city', 1, c, true).spots.some((x) => x.data === 'sleep'));
 });
 
@@ -138,7 +138,7 @@ test("Harborview's motor businesses and terminals are rooms with a desk that ope
   for (const b of BLDS) {
     const s = buildScape('shop', 1, cityOf('harborview')!, false, `bld:${b.id}`);
     const casino = b.id === 'casino'; // tables and machines instead of a desk
-    assert.ok(s.spots.some((p) => (casino ? p.data === 'casino:vp' : p.data === 'bld') && p.kind === 'panel'), `${b.id} desk`);
+    assert.ok(s.spots.some((p) => (casino ? p.data === 'casino:vp' : p.data === (({ station: 'depart:train', ferry: 'depart:ferry', airterm: 'depart:plane' } as Record<string, string>)[b.id] ?? b.data ?? 'bld')) && p.kind === 'panel'), `${b.id} desk`);
     assert.ok(s.spots.some((p) => p.data === 'leave'), `${b.id} door`);
     assert.ok(casino || s.spots.some((p) => p.kind === 'seat' || p.kind === 'sight'), `${b.id} has something to look at`);
   }
